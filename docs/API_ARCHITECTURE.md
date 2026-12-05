@@ -40,13 +40,16 @@ Validation/auth errors return standard HTTP status codes (`401`, `403`, `404`, `
 - `GET|POST /api/v1/customer/bookings` *(supports photo uploads & selected `mistri_id`)*, `GET /api/v1/customer/bookings/{id}`
 - `POST /api/v1/customer/bookings/{id}/cancel`
 - `POST /api/v1/customer/bookings/{id}/select-mistri` *(customer-consented selection of another Mistri after rejection/1-hour expiry)*
-- `POST /api/v1/customer/bookings/{id}/payments/initiate` (Razorpay order / Cash on Service)
-- `POST /api/v1/customer/payments/verify` (Razorpay signature verification)
+- `POST /api/v1/customer/bookings/{id}/payments/initiate` *(FUTURE – Inactive in initial release; Cash on Service / direct settlement active)*
+- `POST /api/v1/customer/payments/verify` *(FUTURE – Razorpay signature verification)*
 - `POST /api/v1/customer/bookings/{id}/review` (verified completed bookings only)
+- `GET /api/v1/subscriptions/plans` *(Active/available Premium plans)*
+- `GET /api/v1/customer/subscription` & `GET /api/v1/customer/subscription/history` *(Current membership status & renewal history)*
+- `POST /api/v1/customer/subscription/checkout` *(FUTURE – Manual renewal via configurable gateway)*
 
 ### 2.4 Mistri Partner Endpoints (`/api/v1/mistri/...`, `role:mistri`)
 - `GET|PUT /api/v1/mistri/profile`, `POST /api/v1/mistri/documents`, `PUT /api/v1/mistri/availability`
-- `GET /api/v1/mistri/bookings` (pending requests & active jobs)
+- `GET /api/v1/mistri/bookings` (pending requests ordered by `priority_level DESC, created_at ASC` & active jobs)
 - `POST /api/v1/mistri/bookings/{id}/accept` & `POST /api/v1/mistri/bookings/{id}/reject`
 - `PATCH /api/v1/mistri/bookings/{id}/status` (`in_progress`, `completed`)
 - `GET /api/v1/mistri/earnings` & `GET /api/v1/mistri/payouts`

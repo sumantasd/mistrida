@@ -198,6 +198,21 @@ stateDiagram-v2
 
 *Note:* `accepted` is recorded in `booking_status_histories` when the Mistri taps Accept, and immediately transitions to `confirmed` (or `confirmed` is the active pre-service state) so both Mistri acceptance and booking confirmation are cleanly audited without contradictory states.
 
+### 5.4 Booking Priority Rules (Free vs. Premium Customers) [FINALIZED]
+- **Customer Selection Preserved:** Both **Free** and **Premium** customers can select their preferred Mistri; Free customers' ability to book is never removed or reduced.
+- **Priority Request Queue:** Booking requests from **Premium** customers receive higher priority in the selected Mistri's incoming request queue (`priority_level DESC, created_at ASC`) without altering the core booking lifecycle.
+- **Mistri Autonomy:** The Mistri retains full freedom to accept or reject any request regardless of membership tier. No automatic reassignment occurs.
+- **Response Window Preserved:** The default **1-hour** Mistri response window applies to all requests.
+
+### 5.5 Customer Premium Subscription & Payment Rules [FINALIZED]
+- **Membership Types:** `Free Customer` and `Premium Customer`.
+- **Subscription Durations:** `Monthly`, `Quarterly`, `Yearly` (all plan names, durations, prices, benefits, active/inactive status, and availability are Admin-configurable — never hardcoded).
+- **Premium Benefits:**
+  - Priority access to top-rated and verified Mistris *(subject to service availability, location, category, and Mistri eligibility — availability is never guaranteed)*.
+  - Premium Mistri recommendations, higher booking request priority, exclusive offers/coupons (`is_premium_only`), and special/priority customer support.
+- **Booking Payment (Initial Release):** In-app booking payment is **NOT active** in the initial release; Customer and Mistri settle directly / via Cash on Service, while keeping future payment gateway integration possible.
+- **Subscription Payment:** Designed for future **Razorpay** or another configurable gateway (not active now). Manual renewal initially (no automatic recurring debit / auto-renewal initially). Premium activates only after verified payment or authorized Admin manual activation; expiry automatically returns the customer to Free status. All payment history and subscription statuses are auditable.
+
 ---
 
 ## 6. Mistri Listing & Ranking System [PROPOSED]
@@ -235,6 +250,7 @@ The Web Admin Panel (built with **Laravel Blade + Livewire + Tailwind CSS**, no 
 - **Locations & Ranking:** Cities, Service Areas, Mistri Ranking & Sorting weights.
 - **Bookings & Operations:** Booking Management, Pending & Expired Booking Monitoring, Manual Intervention & Customer-Approved Reassignment.
 - **Quality, Finance & Support:** Reviews & Ratings Moderation, Razorpay/Cash Payment Settings, Commission Rules & Mistri Payouts, Notification Settings, Enquiries & Support Tickets, Reports & Analytics.
+- **Subscriptions & Priority:** Subscription Plan Management, Customer Subscription Management, Subscription Payment History, Manual Subscription Activation/Extension, Expiry Management, Premium Benefits Configuration, Booking Priority Configuration (all RBAC-protected and logged in `activity_logs`).
 
 ---
 
@@ -257,16 +273,17 @@ All tables use `InnoDB`, `utf8mb4_unicode_ci`, `BIGINT UNSIGNED` primary keys (`
 
 ### 8.3 Catalog, Pricing & Offers
 - `service_categories`, `services`, `mistri_services`.
-- `offers` / `coupons` *(new for Home screen offers & Booking screen promo codes)*: `code` (unique), `title`, `description`, `discount_type` (`percentage`/`fixed`), `discount_value`, `max_discount`, `min_order_amount`, `category_id` (nullable), `starts_at`, `expires_at`, `usage_limit`, `is_active`, `deleted_at`.
+- `offers` *(new for Home screen offers & Booking screen promo codes)*: `code` (unique), `title`, `description`, `discount_type` (`percentage`/`fixed`), `discount_value`, `max_discount`, `min_order_amount`, `category_id` (nullable), `is_premium_only`, `starts_at`, `expires_at`, `usage_limit`, `is_active`, `deleted_at`.
 
 ### 8.4 Bookings, Assignments, Payments & Reviews
-- `bookings` (includes `customer_id`, `mistri_id` [customer-selected], `offer_id` nullable, `request_expires_at`, `status`: `pending`/`accepted`/`rejected`/`confirmed`/`in_progress`/`completed`/`cancelled`/`expired`, `deleted_at`).
+- `bookings` (includes `customer_id`, `mistri_id` [customer-selected], `offer_id` nullable, `customer_membership_tier`, `priority_level`, `request_expires_at`, `status`: `pending`/`accepted`/`rejected`/`confirmed`/`in_progress`/`completed`/`cancelled`/`expired`, `deleted_at`).
 - `booking_items` (price snapshots), `booking_photos` *(problem photos uploaded on Booking Screen)*, `booking_status_histories`.
 - `booking_assignments`: tracks initial customer-selected request and any **customer-consented** reassignment (`assignment_type`: `customer_selected`/`customer_approved_reassignment`/`future_optional_broadcast`, `consent_given_at`, `offered_at`, `expires_at`, `responded_at`, `status`, `rejection_reason`).
-- `commission_rules`, `payments` (Razorpay + Cash on Service), `payment_webhook_logs`, `mistri_payouts`, `booking_commissions`, `reviews` (`UNIQUE(booking_id)`).
+- `commission_rules`, `payments` (Cash on Service active initially; Razorpay `FUTURE`), `payment_webhook_logs`, `mistri_payouts`, `booking_commissions`, `reviews` (`UNIQUE(booking_id)`).
 
-### 8.5 Notifications, Support & Analytics
-- `notifications`, `enquiries`, `support_tickets`, `ticket_messages`, `daily_analytics`.
+### 8.5 Notifications, Support, Analytics & Subscriptions
+- `notifications`, `enquiries`, `support_tickets` (includes `is_priority_support`), `ticket_messages`, `daily_analytics`.
+- **Subscriptions (`PROPOSED`):** `subscription_plans`, `customer_subscriptions` (with `plan_snapshot`, `starts_at`/`ends_at`, `renewed_from_id`), `subscription_payment_transactions`.
 
 ---
 
@@ -286,10 +303,11 @@ All mobile endpoints live under `/api/v1/` using `laravel/sanctum` (`auth:sanctu
   - `GET /api/v1/cities`, `GET /api/v1/service-areas`, `GET /api/v1/categories`, `GET /api/v1/services`, `GET /api/v1/offers`
   - `GET /api/v1/mistris` (filterable by service, area/distance, rating, price, experience; ranked by quality score) & `GET /api/v1/mistris/{id}`
   - `GET|POST /api/v1/customer/addresses`, `GET|POST /api/v1/customer/bookings`, `POST /api/v1/customer/bookings/{id}/cancel`, `POST /api/v1/customer/bookings/{id}/select-mistri` (customer-consented reassignment after rejection/expiry)
-  - `POST /api/v1/customer/bookings/{id}/payments/initiate`, `POST /api/v1/customer/payments/verify`, `POST /api/v1/customer/bookings/{id}/review`
+  - `POST /api/v1/customer/bookings/{id}/payments/initiate` *(FUTURE – Inactive in initial release; Cash on Service / direct settlement active)*, `POST /api/v1/customer/payments/verify` *(FUTURE)*, `POST /api/v1/customer/bookings/{id}/review`
+  - `GET /api/v1/subscriptions/plans`, `GET /api/v1/customer/subscription`, `GET /api/v1/customer/subscription/history`, `POST /api/v1/customer/subscription/checkout` *(FUTURE)*
 - **Mistri Partner (`/api/v1/mistri/...`):**
   - `GET|PUT /api/v1/mistri/profile`, `POST /api/v1/mistri/documents`, `PUT /api/v1/mistri/availability`
-  - `GET /api/v1/mistri/bookings` (incoming requests & active jobs)
+  - `GET /api/v1/mistri/bookings` (incoming requests ordered by `priority_level DESC, created_at ASC` & active jobs)
   - `POST /api/v1/mistri/bookings/{id}/accept` & `POST /api/v1/mistri/bookings/{id}/reject`
   - `PATCH /api/v1/mistri/bookings/{id}/status` (`in_progress`, `completed`)
   - `GET /api/v1/mistri/earnings` & `GET /api/v1/mistri/payouts`

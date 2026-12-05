@@ -7,7 +7,7 @@
 
 ## Documentation Index
 - [System Architecture & Product Flow](docs/MISTRI_DA_ARCHITECTURE.md)
-- [Database Architecture (30 Modules)](docs/DATABASE_ARCHITECTURE.md)
+- [Database Architecture (31 Modules)](docs/DATABASE_ARCHITECTURE.md)
 - [REST API Architecture (`/api/v1/`)](docs/API_ARCHITECTURE.md)
 - [Security Architecture](docs/SECURITY_ARCHITECTURE.md)
 - [Development Roadmap](docs/DEVELOPMENT_ROADMAP.md)

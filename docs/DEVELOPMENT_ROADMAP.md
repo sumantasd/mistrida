@@ -1,21 +1,21 @@
 # Mistri Da – Phased Development Roadmap (`PROPOSED`)
 
-**Status:** `PROPOSED` implementation sequence (Phase 0 is `IN PROGRESS` / completing; Phases 1–13 are `NOT IMPLEMENTED`).  
+**Status:** `PROPOSED` implementation sequence (Phase 0 is `COMPLETED`; Phases 1–13 are `NOT IMPLEMENTED`).  
 **Stack:** Laravel 12 + MySQL (`mistri_da`) + Blade/Livewire/Tailwind CSS (Web & Admin) + `/api/v1/` (Future Flutter Android App).
 
 > **Dependency Recommendation (`PROPOSED`):** Because **Phase 4 (Service Categories, Services & Pricing)** and **Phase 5 (Location & Service Area Management)** are prerequisites for **Phase 3 (Mistri Skills & Service Areas)**, Phase 3's Mistri skill/area mapping should either be finalized after Phases 4–5 or Phase 4/5 catalog/location tables should be migrated alongside Phase 3.
 
 ---
 
-### Phase 0 — Project Foundation & Documentation (`IN PROGRESS` → `COMPLETED` upon approval)
+### Phase 0 — Project Foundation & Documentation (`COMPLETED`)
 - **Objective:** Inspect baseline, initialize Git safely, establish `.gitignore` & full architecture/security/database/API/roadmap/rules documentation.
 - **Dependencies:** Laravel 12.75.0 + MySQL `mistri_da` base migrations (`IMPLEMENTED`).
-- **Features:** Documentation suite in `docs/`, Git baseline preparation (no code/package changes).
+- **Features:** Documentation suite in `docs/`, Git baseline commit (`59cb64d`), `.gitignore` hardening (no code/package changes).
 - **Database Requirements:** Existing 9 Laravel base tables only.
 - **Expected Routes/Endpoints:** None added.
 - **Tests:** Environment & MySQL connectivity verified (`php artisan about`, `php artisan migrate:status`).
-- **Acceptance Criteria:** All docs created/updated, Git initialized safely without committing secrets, user approval received.
-- **Completion Status:** `IN PROGRESS` (awaiting user review & initial Git commit approval).
+- **Acceptance Criteria:** All docs created/updated, Git baseline committed without secrets, cross-review audit complete.
+- **Completion Status:** `COMPLETED` (ready for Phase 1 approval).
 
 ### Phase 1 — Core Authentication & RBAC (`NOT IMPLEMENTED`)
 - **Objective:** Implement unified `users` extensions, `spatie/laravel-permission` (5 roles), Sanctum, Admin-managed auth settings, WhatsApp OTP (pending provider docs), Email+Password, and optional Firebase Phone OTP.
@@ -68,9 +68,9 @@
 - **Completion Status:** `NOT IMPLEMENTED`.
 
 ### Phase 6 — Customer-Selected Booking System (`NOT IMPLEMENTED`)
-- **Objective:** Implement the customer-selected Mistri booking workflow, 1-hour configurable expiry, photo uploads, and Admin pending-booking monitoring.
+- **Objective:** Implement the customer-selected Mistri booking workflow, 1-hour configurable expiry, Premium priority request queue ordering, photo uploads, and Admin pending-booking monitoring.
 - **Dependencies:** Phases 3, 4, 5.
-- **Features:** Booking creation for **one selected Mistri**, problem photo upload, Mistri Accept/Reject, scheduled 1-hour expiry job, customer-consented Mistri re-selection, Admin monitoring (no silent reassignment).
+- **Features:** Booking creation for **one selected Mistri**, priority ordering (`priority_level DESC, created_at ASC`) in Mistri queue for Premium Customers, problem photo upload, Mistri Accept/Reject, scheduled 1-hour expiry job, customer-consented Mistri re-selection, Admin monitoring (no silent reassignment).
 - **Database Requirements:** `bookings`, `booking_items`, `booking_assignments`, `booking_status_histories`, `booking_photos`.
 - **Expected Routes/Endpoints:** `/api/v1/customer/bookings/*`, `/api/v1/mistri/bookings/*`, `/admin/bookings/*`.
 - **Tests:** Lifecycle state transitions, 1-hour expiry command, non-broadcast guarantee, consent-required reassignment.
@@ -87,12 +87,12 @@
 - **Acceptance Criteria:** Unverified Mistris excluded from normal ranking; duplicate/fake reviews blocked.
 - **Completion Status:** `NOT IMPLEMENTED`.
 
-### Phase 8 — Payments, Commissions & Payouts (`NOT IMPLEMENTED`)
-- **Objective:** Decoupled Razorpay + Cash on Service payment processing, commission calculation, and Mistri payout settlements.
-- **Dependencies:** Phase 6 + Razorpay merchant credentials (`PENDING INTEGRATION`).
-- **Features:** Admin Payment Settings, Razorpay order/verify/webhook, Cash on Service recording, commission rules, Mistri payout batches.
-- **Database Requirements:** `payments`, `payment_webhook_logs`, `commission_rules`, `booking_commissions`, `mistri_payouts`.
-- **Expected Routes/Endpoints:** `/api/v1/customer/bookings/{id}/payments/initiate`, `/api/v1/customer/payments/verify`, `/api/v1/webhooks/razorpay`, `/api/v1/mistri/earnings`, `/admin/payouts/*`.
+### Phase 8 — Payments, Commissions, Payouts & Customer Subscriptions (`NOT IMPLEMENTED`)
+- **Objective:** Cash on Service / direct booking settlement for initial release, Admin-managed Customer Premium Subscriptions (manual activation/extension, expiry job, future Razorpay checkout), commission calculation, and Mistri payout settlements.
+- **Dependencies:** Phase 6 + Razorpay merchant credentials (`PENDING INTEGRATION` for future online booking/subscription payments).
+- **Features:** Subscription Plan Management (`Monthly`/`Quarterly`/`Yearly`), Customer Subscription Management, Manual Activation/Extension, Expiry auto-downgrade to Free, Subscription Payment History, Booking Priority & Premium Benefits config; Cash on Service booking settlement; future Razorpay integration for bookings & subscriptions; commission rules & Mistri payouts.
+- **Database Requirements:** `subscription_plans`, `customer_subscriptions`, `subscription_payment_transactions`, `payments`, `payment_webhook_logs`, `commission_rules`, `booking_commissions`, `mistri_payouts`.
+- **Expected Routes/Endpoints:** `/api/v1/subscriptions/plans`, `/api/v1/customer/subscription/*`, `/api/v1/webhooks/razorpay` (`FUTURE`), `/api/v1/mistri/earnings`, `/admin/subscriptions/*`, `/admin/payouts/*`.
 - **Tests:** Webhook signature verification, idempotency, commission math accuracy.
 - **Acceptance Criteria:** Payment failures/retries do not corrupt booking state; webhooks are idempotent.
 - **Completion Status:** `NOT IMPLEMENTED`.
@@ -130,7 +130,7 @@
 ### Phase 12 — Flutter Android Application (`NOT IMPLEMENTED`)
 - **Objective:** Build Flutter Android Customer App (following the 5-screen reference UI) and Mistri Partner App consuming `/api/v1/`.
 - **Dependencies:** Phase 11.
-- **Features:** Dynamic login screen via `/api/v1/auth/config`, Home/Categories/Services/Mistri Listing/Booking screens, FCM push, Razorpay checkout.
+- **Features:** Dynamic login screen via `/api/v1/auth/config`, Home/Categories/Services/Mistri Listing/Booking screens, FCM push, subscription status view (and future Razorpay checkout when enabled).
 - **Database Requirements:** None (consumes Laravel `/api/v1/`).
 - **Expected Routes/Endpoints:** Consumes `/api/v1/*`.
 - **Tests:** Flutter widget/integration tests + end-to-end staging API tests.
