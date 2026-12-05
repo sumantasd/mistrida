@@ -4,6 +4,32 @@ All notable planning, architecture, and development changes are recorded here.
 
 ---
 
+## [Phase 1 – Step 5C.3 Device Concurrency Fix & Regression Tests] – 2026-12-05
+### Added / Updated
+- Created pre-migration backup `storage/app/private/backup_mistri_da_20261205_114041.sql` (`26,514` bytes).
+- Created and executed forward-only migration `2026_12_05_114100_add_unique_user_device_platform_index_to_user_devices_table` adding `UNIQUE(user_id, device_id, platform)` (`user_devices_user_device_platform_unique`) on `mistri_da` (`13/13` `[Ran]`).
+- Updated `DeviceService` to recover safely from concurrent `fcm_token_hash` and `user_devices_user_device_platform_unique` violations without leaking SQL details.
+- Added 3 regression tests in `tests/Feature/DeviceApiTest.php` (`45` total tests, `283` assertions passing on SQLite `:memory:`).
+- Updated `docs/API_ARCHITECTURE.md`, `docs/SECURITY_ARCHITECTURE.md`, `docs/DATABASE_MIGRATION_PLAN.md`, and `docs/TASK_TRACKER.md`.
+
+---
+
+## [Phase 1 – Step 5C.2 Secure Device Management API] – 2026-12-05
+### Added / Updated
+- Created `App\Enums\DevicePlatform` (`android`, `ios`, `web`), `App\Policies\UserDevicePolicy`, `App\Http\Resources\Api\V1\UserDeviceResource`, `App\Services\Auth\DeviceService`, `StoreDeviceRequest`, `UpdateDeviceRequest`, and `DeviceController`.
+- Updated `App\Models\UserDevice` with `$hidden = ['fcm_token', 'fcm_token_hash']` and `DevicePlatform` cast.
+- Registered `UserDevicePolicy`, `device-write` rate limiter (`30/min`), and `/api/v1/auth/devices*` routes (`GET`, `POST`, `PATCH`, `DELETE /{device}`, `DELETE /`).
+- Created `tests/Feature/DeviceApiTest.php` (`42` total tests, `259` assertions passing on SQLite `:memory:`).
+- Updated `docs/API_ARCHITECTURE.md`, `docs/SECURITY_ARCHITECTURE.md`, and `docs/TASK_TRACKER.md`.
+
+---
+
+## [Phase 1 – Step 5B Git Checkpoint] – 2026-12-05
+### Recorded
+- Created local Git checkpoint commit `5193e6f` (`feat: implement secure customer and mistri authentication`, 17 files) with `35 passed (200 assertions)` on SQLite `:memory:` and `12/12` MySQL migrations intact.
+
+---
+
 ## [Phase 1 – Step 5B Security Fixes] – 2026-12-05
 ### Fixed & Verified
 - Added `OtpService::verifyAndConsume()` so OTP consumption and registration/login execute in one atomic transaction (failed OTP attempts still commit, while callback failures roll back OTP consumption).

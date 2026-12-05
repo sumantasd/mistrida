@@ -2,11 +2,14 @@
 
 namespace App\Providers;
 
+use App\Models\UserDevice;
+use App\Policies\UserDevicePolicy;
 use App\Services\Otp\Contracts\OtpProviderInterface;
 use App\Services\Otp\OtpProviderFactory;
 use App\Support\PhoneNumber;
 use Illuminate\Cache\RateLimiting\Limit;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\ServiceProvider;
 
@@ -27,6 +30,8 @@ class AppServiceProvider extends ServiceProvider
      */
     public function boot(): void
     {
+        Gate::policy(UserDevice::class, UserDevicePolicy::class);
+
         RateLimiter::for('otp-request', function (Request $request) {
             $phone = PhoneNumber::normalize($request->input('phone')) ?? 'unknown';
 
@@ -61,6 +66,10 @@ class AppServiceProvider extends ServiceProvider
                 Limit::perMinute(10)->by($request->ip().'|'.$phone),
                 Limit::perHour(30)->by((string) $request->ip()),
             ];
+        });
+
+        RateLimiter::for('device-write', function (Request $request) {
+            return Limit::perMinute(30)->by((string) ($request->user()?->id ?: $request->ip()));
         });
     }
 }

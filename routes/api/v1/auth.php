@@ -1,6 +1,7 @@
 <?php
 
 use App\Http\Controllers\Api\V1\Auth\AuthController;
+use App\Http\Controllers\Api\V1\Auth\DeviceController;
 use App\Http\Controllers\Api\V1\Auth\OtpController;
 use Illuminate\Support\Facades\Route;
 
@@ -41,4 +42,23 @@ Route::prefix('auth')->name('auth.')->group(function () {
     Route::post('/logout', [AuthController::class, 'logout'])
         ->middleware('auth:sanctum')
         ->name('logout');
+
+    Route::middleware('auth:sanctum')->group(function () {
+        Route::get('/devices', [DeviceController::class, 'index'])
+            ->name('devices.index');
+
+        Route::post('/devices', [DeviceController::class, 'store'])
+            ->middleware('throttle:device-write')
+            ->name('devices.store');
+
+        Route::patch('/devices/{device}', [DeviceController::class, 'update'])
+            ->middleware('throttle:device-write')
+            ->name('devices.update');
+
+        Route::delete('/devices/{device}', [DeviceController::class, 'destroy'])
+            ->name('devices.destroy');
+
+        Route::delete('/devices', [DeviceController::class, 'destroyAll'])
+            ->name('devices.destroy-all');
+    });
 });

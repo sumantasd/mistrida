@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Enums\DevicePlatform;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
@@ -18,9 +19,15 @@ class UserDevice extends Model
         'last_active_at',
     ];
 
+    protected $hidden = [
+        'fcm_token',
+        'fcm_token_hash',
+    ];
+
     protected function casts(): array
     {
         return [
+            'platform' => DevicePlatform::class,
             'last_active_at' => 'datetime',
         ];
     }

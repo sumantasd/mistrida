@@ -8,7 +8,8 @@
 - **API Foundation (`routes/api.php`, `routes/api/v1/*.php`, `BaseApiController`, JSON exception rendering, `/api/v1/health`):** `IMPLEMENTED`  
 - **OTP Request & Verify Endpoints (`POST /api/v1/auth/otp/request`, `POST /api/v1/auth/otp/verify`):** `IMPLEMENTED` (service-backed, rate-limited, informational only)  
 - **Customer & Mistri Registration, Login, Logout & Auth Config (`/api/v1/auth/config`, `/register/customer`, `/register/mistri`, `/login/customer`, `/login/mistri`, `/logout`):** `IMPLEMENTED` (atomic server-side OTP consumption, Spatie role isolation, Sanctum Bearer tokens)  
-- **Remaining Business, Email/Firebase Auth & Device Endpoints below:** `NOT IMPLEMENTED` (`PROPOSED` / `FINALIZED` contract awaiting Phase 1 Step 6+ implementation)
+- **Device Management API (`/api/v1/auth/devices*`):** `IMPLEMENTED` (shared `auth:sanctum` endpoints, `UserDevicePolicy`, SHA-256 `fcm_token_hash` upsert, `UserDeviceResource` hiding raw tokens; push notification delivery `NOT IMPLEMENTED`)  
+- **Remaining Business, Email/Firebase Auth & Account Linking Endpoints below:** `NOT IMPLEMENTED` (`PROPOSED` / `FINALIZED` contract awaiting implementation)
 
 ---
 
@@ -34,7 +35,8 @@ Validation/auth errors return standard HTTP status codes (`401`, `403`, `404`, `
 - `POST /api/v1/auth/logout` *(`IMPLEMENTED`, `auth:sanctum`)* — Revokes only `currentAccessToken()`.
 - `POST /api/v1/auth/login`, `POST /api/v1/auth/register`, `POST /api/v1/auth/password/forgot`, `POST /api/v1/auth/password/reset` *(Optional Email + Password, `NOT IMPLEMENTED`)*.
 - `POST /api/v1/auth/firebase/login` *(Optional Firebase Phone OTP)* — Verifies Firebase ID token server-side and issues Sanctum token.
-- `POST /api/v1/auth/logout`, `GET|PUT /api/v1/auth/me`, `POST|DELETE /api/v1/auth/devices` (FCM token registration).
+- `GET /api/v1/auth/devices`, `POST /api/v1/auth/devices` (`throttle:device-write`), `PATCH /api/v1/auth/devices/{device}` (`throttle:device-write`), `DELETE /api/v1/auth/devices/{device}`, `DELETE /api/v1/auth/devices` *(`IMPLEMENTED`, `auth:sanctum`)* — Shared Customer/Mistri device management via `DeviceService`, `UserDevicePolicy`, and `UserDeviceResource` (`id`, `platform` [`android`/`ios`/`web`], `device_id`, `device_name`, `app_version`, `has_fcm_token`, `last_active_at`, `created_at`; never returns `fcm_token` or `fcm_token_hash`). Protected by `UNIQUE(fcm_token_hash)` and `UNIQUE(user_id, device_id, platform)` (`user_devices_user_device_platform_unique`) with safe idempotent race recovery; cross-user duplicate `fcm_token_hash` returns `409 Conflict`. Push notification delivery is `NOT IMPLEMENTED`.
+- `GET|PUT /api/v1/auth/me` *(`NOT IMPLEMENTED`)*.
 - `POST /api/v1/auth/link/phone/send|verify` & `POST /api/v1/auth/link/email/send|verify` — Verified contact linking/updates.
 
 ### 2.2 Public Discovery & Catalog (`/api/v1/...`)

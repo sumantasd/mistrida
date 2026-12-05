@@ -143,7 +143,7 @@ Alters existing `users` table forward-only:
 | `id` | `BIGINT UNSIGNED` | No | AI | `PRIMARY KEY` |
 | `user_id` | `BIGINT UNSIGNED` | No | — | `FK -> users.id ON DELETE CASCADE`, `INDEX(user_id, platform)` |
 | `platform` | `VARCHAR(20)` | No | — | `android`, `ios`, `web` |
-| `device_id` | `VARCHAR(150)` | Yes | `NULL` | — |
+| `device_id` | `VARCHAR(150)` | Yes | `NULL` | `UNIQUE(user_id, device_id, platform)` (`user_devices_user_device_platform_unique`, added in `2026_12_05_114100`) |
 | `fcm_token` | `TEXT` | Yes | `NULL` | Raw FCM token (no direct unique index) |
 | `fcm_token_hash` | `CHAR(64)` | Yes | `NULL` | `UNIQUE(fcm_token_hash)` (SHA-256 generated in `UserDevice` model) |
 | `device_name` | `VARCHAR(150)` | Yes | `NULL` | — |

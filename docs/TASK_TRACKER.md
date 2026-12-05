@@ -19,8 +19,9 @@ Last Updated: 2026-12-05
 | **Phase 1 (Step 4B)** | Secure OTP & Authentication Services (`OtpService`, `OtpProviderInterface`, `DevelopmentOtpProvider`, `AuthAuditService`, `config/otp.php`) | `IMPLEMENTED` | Committed in `a6644d7`; verified on SQLite `:memory:` (`17 passed`, `73 assertions`) |
 | **Phase 1 (Step 4C)** | OTP Service Security Review & Git Checkpoint | `IMPLEMENTED` | Security review passed; committed `a6644d7` (`feat: implement secure otp service foundation`, 15 files) |
 | **Phase 1 (Step 5A)** | Authentication OTP API (`POST /api/v1/auth/otp/request` & `/verify`, Rate Limiters) | `IMPLEMENTED` | Committed `7288f90` (`feat: implement secure otp authentication api`, 11 files); `24 passed` (`121` assertions) |
-| **Phase 1 (Step 5B)** | Customer & Mistri Registration/Login, Logout, `/api/v1/auth/config` & Security Audit Fixes | `IMPLEMENTED` | Atomic `verifyAndConsume`, exact `customer`/`mistri` Sanctum abilities, `provider_code` retry, `35 passed` (`200` assertions) |
-| **Phase 1 (Step 5C+)** | Email/Firebase Auth, FCM Devices, Account Linking & WhatsApp Provider Adapter | `NOT IMPLEMENTED` | `PENDING INTEGRATION`: WhatsApp OTP provider docs review |
+| **Phase 1 (Step 5B)** | Customer & Mistri Registration/Login, Logout, `/api/v1/auth/config` & Security Audit Fixes | `IMPLEMENTED` | Committed `5193e6f` (`feat: implement secure customer and mistri authentication`, 17 files); `35 passed` (`200` assertions) |
+| **Phase 1 (Step 5C)** | Secure Device Management API, Concurrency Unique Index & Regression Tests (`/api/v1/auth/devices*`) | `IMPLEMENTED` | Added `user_devices_user_device_platform_unique` (`13/13` `[Ran]`); `45 passed` (`283` assertions); push delivery `NOT IMPLEMENTED` |
+| **Phase 1 (Step 6+)** | Email/Firebase Auth, Account Linking & WhatsApp Provider Adapter | `NOT IMPLEMENTED` | `PENDING INTEGRATION`: WhatsApp OTP provider docs review |
 | **Phase 2** | Admin Panel Foundation (Blade + Livewire + Tailwind) | `NOT IMPLEMENTED` | — |
 | **Phase 3** | Customer & Mistri Management + KYC Verification | `NOT IMPLEMENTED` | — |
 | **Phase 4** | Service Categories, Services, Pricing & Offers | `NOT IMPLEMENTED` | — |
