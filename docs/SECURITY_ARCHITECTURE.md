@@ -1,0 +1,43 @@
+# Mistri Da – Security Architecture
+
+**Implementation Status:** `NOT IMPLEMENTED` (`FINALIZED` security requirements for Phase 1+ implementation)
+
+---
+
+## 1. Authentication & Credential Security (`FINALIZED`)
+
+1. **Unified Account & Duplicate Prevention:**
+   - Single `users` table with `UNIQUE` constraints on `email`, `phone` (E.164), and `firebase_uid`.
+   - Verified contact changes (phone/email linking or updates) require fresh OTP/token verification of the new contact before updating `users`.
+2. **OTP Hashing & Expiration:**
+   - OTPs are never stored in plaintext; `otp_verifications.otp_hash` stores a cryptographic hash.
+   - Configurable expiration, resend cooldown, and maximum attempt lockouts.
+3. **Encrypted Integration Credentials:**
+   - Provider secrets (WhatsApp OTP / Fast2SMS API key, Firebase Service Account JSON, Razorpay Key Secret & Webhook Secret, future SMS credentials) are stored encrypted in `integration_settings.encrypted_credentials` via Laravel `Crypt` (`APP_KEY` AES-256-CBC).
+   - Admin UI and API responses display only `is_configured` flags and masked suffixes (e.g., `••••1234`), never full secrets.
+4. **Lockout Prevention Guardrail:**
+   - `Settings → Authentication Settings` rejects any update that would leave zero valid administrative login methods enabled.
+5. **Firebase ID Token Verification:**
+   - Server-side validation of signature, `iss`, `aud` (Project ID), `exp`, and verified `phone_number` claim. Firebase Admin private keys never leave the server.
+
+## 2. Authorization & RBAC (`FINALIZED`)
+
+- **Backend-Enforced RBAC:** `spatie/laravel-permission` roles (`super_admin`, `admin`, `staff`, `customer`, `mistri`) and granular permissions enforced via route middleware and Laravel Policies.
+- **Resource Ownership:** Customers can only read/cancel/review their own bookings; Mistris can only accept/reject/update bookings explicitly assigned to them; Mistri accounts require `verification_status === 'verified'` before receiving or accepting bookings.
+- **Admin Access Protection:** Admin web routes (`Blade + Livewire`) are protected by `auth`, `role:super_admin|admin|staff`, active account status checks, and session security.
+
+## 3. API, Transport & Input Protection (`FINALIZED`)
+
+- **API Token Security:** Laravel Sanctum (`personal_access_tokens`) with scoped token abilities, device tracking (`user_devices`), and explicit token revocation on logout/suspension.
+- **Rate Limiting:** Strict Laravel rate limiters on `/api/v1/auth/*` (OTP send/verify by IP + phone, login attempts) and general API routes.
+- **CSRF & XSS Protection:** Web/Livewire routes enforce Laravel CSRF tokens; Blade escapes output (`{{ }}`) by default; no raw unescaped user HTML.
+- **SQL Injection Prevention:** All queries use Eloquent ORM or parameterized Query Builder bindings.
+- **Input Validation:** Every endpoint and Livewire action validates input via strict `FormRequest` / validation rules.
+- **File Upload Validation & Storage:** Mistri KYC documents (`mistri_documents`) and booking problem photos (`booking_photos`) validate MIME type, extension, and max file size; KYC documents are stored on Laravel's **private** `local` disk (`storage/app/private`) and served only via authorized controller responses, never `public/storage`.
+- **Payment Webhook Verification:** Razorpay webhooks verify HMAC-SHA256 signatures and enforce idempotency via `payment_webhook_logs` (`UNIQUE(gateway, event_id)`).
+
+## 4. Audit Logging, Privacy & Recovery (`FINALIZED`)
+
+- **Security & Activity Audit Logs:** `auth_audit_logs` records logins, OTP failures, account linking, and blocked attempts (with masked identifiers, never raw OTPs or passwords). `activity_logs` records Admin/Staff actions (KYC approvals, booking interventions, settings updates).
+- **Privacy & PII Protection:** Customer addresses and phone numbers are masked or scoped strictly to the assigned Mistri during active bookings. `.env` and secret keys are excluded from Git and logs.
+- **Backup & Recovery (`PROPOSED`):** Automated daily MySQL backups (`mysqldump` encrypted offsite) + `storage/app/private` backups before production launch (Phase 13).
