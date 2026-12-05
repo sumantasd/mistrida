@@ -2,6 +2,8 @@
 
 namespace App\Providers;
 
+use App\Services\Otp\Contracts\OtpProviderInterface;
+use App\Services\Otp\OtpProviderFactory;
 use Illuminate\Support\ServiceProvider;
 
 class AppServiceProvider extends ServiceProvider
@@ -11,7 +13,9 @@ class AppServiceProvider extends ServiceProvider
      */
     public function register(): void
     {
-        //
+        $this->app->bind(OtpProviderInterface::class, function ($app) {
+            return $app->make(OtpProviderFactory::class)->make();
+        });
     }
 
     /**

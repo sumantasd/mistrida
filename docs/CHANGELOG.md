@@ -4,6 +4,22 @@ All notable planning, architecture, and development changes are recorded here.
 
 ---
 
+## [Phase 1 – Step 4B Secure OTP & Auth Services] – 2026-12-05
+### Added / Updated
+- Added `config/otp.php` (6-digit OTP, 300s expiry, 60s cooldown, 5 max attempts, `development` driver).
+- Created `OtpProviderInterface`, `OtpDeliveryResult`, `DevelopmentOtpProvider` (safe non-sending driver, zero plaintext OTP logging), and `OtpProviderFactory` (bound in `AppServiceProvider`).
+- Created `OtpService` (CSPRNG `random_int`, `Hash::make`/`Hash::check`, transaction + `lockForUpdate()`, cooldown enforcement, superseding previous OTPs, delivery-failure invalidation) and `AuthAuditService` (masked identifiers in `auth_audit_logs`).
+- Created OTP exceptions (`OtpCooldownException`, `OtpDeliveryException`, `OtpVerificationException`) and `tests/Feature/OtpServiceTest.php` (`17` total tests, `73` assertions passing on SQLite `:memory:`).
+- Updated `docs/SECURITY_ARCHITECTURE.md` and `docs/TASK_TRACKER.md`.
+
+---
+
+## [Phase 1 – Step 4A Git Checkpoint] – 2026-12-05
+### Recorded
+- Created local Git checkpoint commit `c1475fb` (`feat: complete mistri da database foundation`, 46 files) covering Sanctum, Spatie Permission, Phase 1 migrations, models, enums, `RoleAndPermissionSeeder`, `/api/v1/` foundation, SQLite tests (`10 passed`), and Phase 1 documentation.
+
+---
+
 ## [Phase 1 – Step 3C MySQL Migration & RBAC Seeder] – 2026-12-05
 ### Executed & Verified
 - Executed `php artisan migrate --force` on `mistri_da` (`10.11.16-MariaDB`): all 9 pending migrations ran cleanly in Batch 2 (`12/12` `[Ran]`, `21` total tables).
