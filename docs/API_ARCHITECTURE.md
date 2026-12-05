@@ -6,7 +6,8 @@
 **Target Consumers:** Future Flutter Android Apps (Customer App & Mistri Partner App)  
 **Implementation Status:**  
 - **API Foundation (`routes/api.php`, `routes/api/v1/*.php`, `BaseApiController`, JSON exception rendering, `/api/v1/health`):** `IMPLEMENTED`  
-- **Business Endpoints below:** `NOT IMPLEMENTED` (`PROPOSED` / `FINALIZED` contract awaiting Phase 1 Step 3+ implementation)
+- **OTP Request & Verify Endpoints (`POST /api/v1/auth/otp/request`, `POST /api/v1/auth/otp/verify`):** `IMPLEMENTED` (service-backed, rate-limited, no user/token issuance yet)  
+- **Remaining Business & Login/Registration Endpoints below:** `NOT IMPLEMENTED` (`PROPOSED` / `FINALIZED` contract awaiting Phase 1 Step 5B+ implementation)
 
 ---
 
@@ -25,9 +26,9 @@ Validation/auth errors return standard HTTP status codes (`401`, `403`, `404`, `
 ## 2. Endpoint Groups
 
 ### 2.1 Authentication & Account Linking (`/api/v1/auth/...`)
-- `GET /api/v1/auth/config` *(Public)* — Returns Admin-enabled login methods (`whatsapp_otp`, `email_password`, `firebase_otp`), `primary_method`, `require_email_verification`, and OTP cooldown/expiry hints (no secrets). Flutter dynamically renders its login screen from this endpoint.
-- `POST /api/v1/auth/whatsapp/otp/send` & `POST /api/v1/auth/whatsapp/otp/verify` *(Primary)* — WhatsApp OTP request & verification (`PENDING INTEGRATION`: provider API specs must be verified before coding).
-- `POST /api/v1/auth/login`, `POST /api/v1/auth/register`, `POST /api/v1/auth/password/forgot`, `POST /api/v1/auth/password/reset` *(Optional Email + Password)*.
+- `GET /api/v1/auth/config` *(Public, `NOT IMPLEMENTED`)* — Returns Admin-enabled login methods (`whatsapp_otp`, `email_password`, `firebase_otp`), `primary_method`, `require_email_verification`, and OTP cooldown/expiry hints (no secrets). Flutter dynamically renders its login screen from this endpoint.
+- `POST /api/v1/auth/otp/request` & `POST /api/v1/auth/otp/verify` *(`IMPLEMENTED`)* — Provider-independent OTP request & verification (`throttle:otp-request` 5/min per IP+phone & 20/hr per IP; `throttle:otp-verify` 10/min per IP+phone & 30/hr per IP). Normalizes Indian 10-digit/E.164 `phone`, validates `channel` (`OtpChannel`, default `whatsapp`) and `purpose` (`OtpPurpose`), returns generic anti-enumeration responses, and never exposes OTPs or `otp_hash`.
+- `POST /api/v1/auth/login`, `POST /api/v1/auth/register`, `POST /api/v1/auth/password/forgot`, `POST /api/v1/auth/password/reset` *(Optional Email + Password, `NOT IMPLEMENTED`)*.
 - `POST /api/v1/auth/firebase/login` *(Optional Firebase Phone OTP)* — Verifies Firebase ID token server-side and issues Sanctum token.
 - `POST /api/v1/auth/logout`, `GET|PUT /api/v1/auth/me`, `POST|DELETE /api/v1/auth/devices` (FCM token registration).
 - `POST /api/v1/auth/link/phone/send|verify` & `POST /api/v1/auth/link/email/send|verify` — Verified contact linking/updates.

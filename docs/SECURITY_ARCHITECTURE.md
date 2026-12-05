@@ -3,7 +3,8 @@
 **Implementation Status:**  
 - **Database & Model Security Foundations (`IntegrationSetting` `encrypted:array` + `$hidden`, `OtpVerification` `$hidden` `otp_hash`, `UserDevice` SHA-256 `fcm_token_hash`, `AuthAuditLog`, Spatie `web` guard compatibility):** `IMPLEMENTED (SQLite & MySQL Verified)`  
 - **OTP & Authentication Services (`config/otp.php`, `OtpService`, `OtpProviderInterface`, `DevelopmentOtpProvider`, `OtpProviderFactory`, `AuthAuditService`):** `IMPLEMENTED` (6-digit CSPRNG `random_int`, `Hash::make`/`Hash::check`, 5-min expiry, 60s cooldown, 5 max attempts, transaction + `lockForUpdate()`, masked audit logs; no plaintext OTP logging)  
-- **Runtime Auth Controllers, HTTP Rate Limiters, KYC Storage & Webhook Handlers:** `NOT IMPLEMENTED` (`FINALIZED` security requirements for Phase 1 Step 5+ implementation)
+- **OTP API Endpoints & HTTP Rate Limiters (`POST /api/v1/auth/otp/request`, `POST /api/v1/auth/otp/verify`, `otp-request` & `otp-verify` limiters):** `IMPLEMENTED` (anti-enumeration generic messages, strict E.164 normalization, no OTP/hash exposure)  
+- **Remaining Auth Controllers, KYC Storage & Webhook Handlers:** `NOT IMPLEMENTED` (`FINALIZED` security requirements for Phase 1 Step 5B+ implementation)
 
 ---
 

@@ -4,6 +4,10 @@ namespace App\Providers;
 
 use App\Services\Otp\Contracts\OtpProviderInterface;
 use App\Services\Otp\OtpProviderFactory;
+use App\Support\PhoneNumber;
+use Illuminate\Cache\RateLimiting\Limit;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\ServiceProvider;
 
 class AppServiceProvider extends ServiceProvider
@@ -23,6 +27,22 @@ class AppServiceProvider extends ServiceProvider
      */
     public function boot(): void
     {
-        //
+        RateLimiter::for('otp-request', function (Request $request) {
+            $phone = PhoneNumber::normalize($request->input('phone')) ?? 'unknown';
+
+            return [
+                Limit::perMinute(5)->by($request->ip().'|'.$phone),
+                Limit::perHour(20)->by((string) $request->ip()),
+            ];
+        });
+
+        RateLimiter::for('otp-verify', function (Request $request) {
+            $phone = PhoneNumber::normalize($request->input('phone')) ?? 'unknown';
+
+            return [
+                Limit::perMinute(10)->by($request->ip().'|'.$phone),
+                Limit::perHour(30)->by((string) $request->ip()),
+            ];
+        });
     }
 }

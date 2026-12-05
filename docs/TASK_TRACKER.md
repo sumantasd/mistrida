@@ -16,8 +16,10 @@ Last Updated: 2026-12-05
 | **Phase 1 (Step 3B)** | Phase 1 Database Foundation (Migrations, Models, Enums, `RoleAndPermissionSeeder`, SQLite Tests) | `IMPLEMENTED` | Verified on SQLite `:memory:` (`10 passed`) |
 | **Phase 1 (Step 3C)** | MySQL Pre-Migration Audit, Verified Backup, Migrations & RBAC Seeder (`mistri_da`) | `IMPLEMENTED` | Backup `backup_mistri_da_20261205_110524.sql` verified; 12/12 migrations `[Ran]`; 21 tables; 5 roles & 15 permissions seeded |
 | **Phase 1 (Step 4A)** | Database Foundation Review & Git Checkpoint | `IMPLEMENTED` | Committed `c1475fb` (`feat: complete mistri da database foundation`, 46 files); `10 passed` |
-| **Phase 1 (Step 4B)** | Secure OTP & Authentication Services (`OtpService`, `OtpProviderInterface`, `DevelopmentOtpProvider`, `AuthAuditService`, `config/otp.php`) | `IMPLEMENTED` | Verified on SQLite `:memory:` (`17 passed`, `73 assertions`); no real WhatsApp delivery yet |
-| **Phase 1 (Step 5+)** | Auth API Endpoints, Login/Registration Controllers & HTTP Rate Limiters | `NOT IMPLEMENTED` | `PENDING INTEGRATION`: WhatsApp OTP provider docs review |
+| **Phase 1 (Step 4B)** | Secure OTP & Authentication Services (`OtpService`, `OtpProviderInterface`, `DevelopmentOtpProvider`, `AuthAuditService`, `config/otp.php`) | `IMPLEMENTED` | Committed in `a6644d7`; verified on SQLite `:memory:` (`17 passed`, `73 assertions`) |
+| **Phase 1 (Step 4C)** | OTP Service Security Review & Git Checkpoint | `IMPLEMENTED` | Security review passed; committed `a6644d7` (`feat: implement secure otp service foundation`, 15 files) |
+| **Phase 1 (Step 5A)** | Authentication OTP API (`POST /api/v1/auth/otp/request` & `/verify`, Rate Limiters) | `IMPLEMENTED` | Verified on SQLite `:memory:` (`24 passed`, `121 assertions`); no user/token issuance yet |
+| **Phase 1 (Step 5B+)** | Unified User Registration, Login, Logout & Auth Config Controllers | `NOT IMPLEMENTED` | `PENDING INTEGRATION`: WhatsApp OTP provider docs review |
 | **Phase 2** | Admin Panel Foundation (Blade + Livewire + Tailwind) | `NOT IMPLEMENTED` | — |
 | **Phase 3** | Customer & Mistri Management + KYC Verification | `NOT IMPLEMENTED` | — |
 | **Phase 4** | Service Categories, Services, Pricing & Offers | `NOT IMPLEMENTED` | — |

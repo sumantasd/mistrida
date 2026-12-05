@@ -4,6 +4,23 @@ All notable planning, architecture, and development changes are recorded here.
 
 ---
 
+## [Phase 1 – Step 5A Authentication OTP API] – 2026-12-05
+### Added / Updated
+- Created `app/Support/PhoneNumber.php` for Indian 10-digit and E.164 phone normalization.
+- Created `RequestOtpRequest`, `VerifyOtpRequest`, and `OtpController` (`POST /api/v1/auth/otp/request`, `POST /api/v1/auth/otp/verify`) in `routes/api/v1/auth.php`.
+- Configured `otp-request` (5/min per IP+phone, 20/hr per IP) and `otp-verify` (10/min per IP+phone, 30/hr per IP) rate limiters in `AppServiceProvider`.
+- Created `tests/Feature/OtpApiTest.php` (`24` total tests, `121` assertions passing on SQLite `:memory:`).
+- Updated `docs/API_ARCHITECTURE.md`, `docs/SECURITY_ARCHITECTURE.md`, and `docs/TASK_TRACKER.md`.
+
+---
+
+## [Phase 1 – Step 4C OTP Security Review & Git Checkpoint] – 2026-12-05
+### Recorded
+- Completed security review of Step 4B OTP foundation (no plaintext OTP storage/logging, no hardcoded credentials, `.env` & backup SQL ignored).
+- Created local Git checkpoint commit `a6644d7` (`feat: implement secure otp service foundation`, 15 files) with `17 passed (73 assertions)` on SQLite `:memory:` and `12/12` MySQL migrations intact.
+
+---
+
 ## [Phase 1 – Step 4B Secure OTP & Auth Services] – 2026-12-05
 ### Added / Updated
 - Added `config/otp.php` (6-digit OTP, 300s expiry, 60s cooldown, 5 max attempts, `development` driver).
