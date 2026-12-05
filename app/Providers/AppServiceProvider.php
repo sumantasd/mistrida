@@ -71,5 +71,14 @@ class AppServiceProvider extends ServiceProvider
         RateLimiter::for('device-write', function (Request $request) {
             return Limit::perMinute(30)->by((string) ($request->user()?->id ?: $request->ip()));
         });
+
+        RateLimiter::for('admin-login', function (Request $request) {
+            $email = mb_strtolower(trim((string) $request->input('email', 'unknown')));
+
+            return [
+                Limit::perMinute(5)->by($request->ip().'|'.$email),
+                Limit::perHour(20)->by((string) $request->ip()),
+            ];
+        });
     }
 }
