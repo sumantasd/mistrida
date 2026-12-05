@@ -156,7 +156,7 @@ class OtpService
     }
 
     /**
-     * Verify an OTP atomically using row locking, expiry, attempt limits, and Hash::check.
+     * Verify an OTP atomically without executing an external callback.
      */
     public function verify(
         string $identifier,
@@ -166,6 +166,36 @@ class OtpService
         ?string $ipAddress = null,
         ?string $userAgent = null
     ): OtpVerification {
+        return $this->verifyAndConsume(
+            identifier: $identifier,
+            code: $code,
+            channel: $channel,
+            purpose: $purpose,
+            onVerified: static fn (OtpVerification $otp): OtpVerification => $otp->fresh(),
+            ipAddress: $ipAddress,
+            userAgent: $userAgent,
+        );
+    }
+
+    /**
+     * Atomically verify & consume an OTP and execute the authentication callback
+     * in the same database transaction. Failed OTP attempts are committed so
+     * counters persist, while callback failures roll back OTP consumption.
+     *
+     * @template TReturn
+     *
+     * @param  callable(OtpVerification): TReturn  $onVerified
+     * @return TReturn
+     */
+    public function verifyAndConsume(
+        string $identifier,
+        string $code,
+        OtpChannel $channel,
+        OtpPurpose $purpose,
+        callable $onVerified,
+        ?string $ipAddress = null,
+        ?string $userAgent = null
+    ): mixed {
         $normalized = $this->normalizeIdentifier($identifier, $channel);
         $authMethod = $this->authMethodFor($channel);
 
@@ -276,9 +306,11 @@ class OtpService
                 meta: ['purpose' => $purpose->value],
             );
 
+            $result = $onVerified($otpRecord);
+
             DB::commit();
 
-            return $otpRecord->fresh();
+            return $result;
         } catch (OtpVerificationException $e) {
             throw $e;
         } catch (Throwable $e) {

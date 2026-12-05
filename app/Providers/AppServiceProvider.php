@@ -44,5 +44,23 @@ class AppServiceProvider extends ServiceProvider
                 Limit::perHour(30)->by((string) $request->ip()),
             ];
         });
+
+        RateLimiter::for('auth-register', function (Request $request) {
+            $phone = PhoneNumber::normalize($request->input('phone')) ?? 'unknown';
+
+            return [
+                Limit::perMinute(5)->by($request->ip().'|'.$phone),
+                Limit::perHour(20)->by((string) $request->ip()),
+            ];
+        });
+
+        RateLimiter::for('auth-login', function (Request $request) {
+            $phone = PhoneNumber::normalize($request->input('phone')) ?? 'unknown';
+
+            return [
+                Limit::perMinute(10)->by($request->ip().'|'.$phone),
+                Limit::perHour(30)->by((string) $request->ip()),
+            ];
+        });
     }
 }

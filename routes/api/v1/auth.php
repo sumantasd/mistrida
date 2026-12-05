@@ -1,5 +1,6 @@
 <?php
 
+use App\Http\Controllers\Api\V1\Auth\AuthController;
 use App\Http\Controllers\Api\V1\Auth\OtpController;
 use Illuminate\Support\Facades\Route;
 
@@ -10,6 +11,9 @@ use Illuminate\Support\Facades\Route;
 */
 
 Route::prefix('auth')->name('auth.')->group(function () {
+    Route::get('/config', [AuthController::class, 'config'])
+        ->name('config');
+
     Route::post('/otp/request', [OtpController::class, 'request'])
         ->middleware('throttle:otp-request')
         ->name('otp.request');
@@ -17,4 +21,24 @@ Route::prefix('auth')->name('auth.')->group(function () {
     Route::post('/otp/verify', [OtpController::class, 'verify'])
         ->middleware('throttle:otp-verify')
         ->name('otp.verify');
+
+    Route::post('/register/customer', [AuthController::class, 'registerCustomer'])
+        ->middleware('throttle:auth-register')
+        ->name('register.customer');
+
+    Route::post('/register/mistri', [AuthController::class, 'registerMistri'])
+        ->middleware('throttle:auth-register')
+        ->name('register.mistri');
+
+    Route::post('/login/customer', [AuthController::class, 'loginCustomer'])
+        ->middleware('throttle:auth-login')
+        ->name('login.customer');
+
+    Route::post('/login/mistri', [AuthController::class, 'loginMistri'])
+        ->middleware('throttle:auth-login')
+        ->name('login.mistri');
+
+    Route::post('/logout', [AuthController::class, 'logout'])
+        ->middleware('auth:sanctum')
+        ->name('logout');
 });

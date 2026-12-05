@@ -4,6 +4,32 @@ All notable planning, architecture, and development changes are recorded here.
 
 ---
 
+## [Phase 1 – Step 5B Security Fixes] – 2026-12-05
+### Fixed & Verified
+- Added `OtpService::verifyAndConsume()` so OTP consumption and registration/login execute in one atomic transaction (failed OTP attempts still commit, while callback failures roll back OTP consumption).
+- Replaced `customer:*` / `mistri:*` with exact Sanctum abilities `customer` / `mistri`, registered `ability` and `abilities` middleware in `bootstrap/app.php`, and applied `ability:customer` / `ability:mistri` alongside `role:customer` / `role:mistri` on `/api/v1/customer` and `/api/v1/mistri` route groups.
+- Added bounded savepoint retry (5 attempts) for `MistriProfile.provider_code` unique collisions in `AuthService`.
+- Created `tests/Feature/AuthSecurityRegressionTest.php` (`35` total tests, `200` assertions passing on SQLite `:memory:`).
+- Updated `docs/API_ARCHITECTURE.md`, `docs/SECURITY_ARCHITECTURE.md`, and `docs/TASK_TRACKER.md`.
+
+---
+
+## [Phase 1 – Step 5B Customer & Mistri Registration/Login] – 2026-12-05
+### Added / Updated
+- Created `App\Services\Auth\AuthService` handling atomic OTP-verified Customer/Mistri registration, role-isolated Customer/Mistri login, current-token logout, and secret-free public auth config.
+- Created `CustomerRegisterRequest`, `MistriRegisterRequest`, `PhoneOtpLoginRequest`, and `AuthController` (`GET /api/v1/auth/config`, `POST /register/customer`, `POST /register/mistri`, `POST /login/customer`, `POST /login/mistri`, `POST /logout`) in `routes/api/v1/auth.php`.
+- Added `auth-register` and `auth-login` rate limiters in `AppServiceProvider`.
+- Created `tests/Feature/AuthApiTest.php` (`29` total tests, `173` assertions passing on isolated SQLite `:memory:`).
+- Updated `docs/API_ARCHITECTURE.md`, `docs/SECURITY_ARCHITECTURE.md`, and `docs/TASK_TRACKER.md`.
+
+---
+
+## [Phase 1 – Step 5A Checkpoint] – 2026-12-05
+### Recorded
+- Created local Git checkpoint commit `7288f90` (`feat: implement secure otp authentication api`, 11 files) with `24 passed (121 assertions)` on SQLite `:memory:` and `12/12` MySQL migrations intact.
+
+---
+
 ## [Phase 1 – Step 5A Authentication OTP API] – 2026-12-05
 ### Added / Updated
 - Created `app/Support/PhoneNumber.php` for Indian 10-digit and E.164 phone normalization.

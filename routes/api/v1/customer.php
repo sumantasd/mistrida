@@ -8,13 +8,13 @@ use Illuminate\Support\Facades\Route;
 |--------------------------------------------------------------------------
 |
 | Customer-scoped endpoints (addresses, profile, etc.) protected by
-| auth:sanctum and role:customer will be registered here.
+| auth:sanctum, exact token ability:customer, and Spatie role:customer.
 |
 */
 
 Route::prefix('customer')
     ->name('customer.')
-    ->middleware(['auth:sanctum', 'role:customer'])
+    ->middleware(['auth:sanctum', 'ability:customer', 'role:customer'])
     ->group(function () {
         //
     });
