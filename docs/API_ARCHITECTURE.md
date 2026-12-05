@@ -1,9 +1,12 @@
 # Mistri Da – REST API Architecture (`/api/v1/`)
 
 **Version:** `v1` (`/api/v1/`)  
-**Authentication:** Laravel Sanctum (`auth:sanctum` Bearer tokens)  
+**Authentication:** Laravel Sanctum (`laravel/sanctum` `v4.5.0` installed; `auth:sanctum` Bearer tokens)  
+**RBAC Middleware:** Spatie Laravel Permission (`spatie/laravel-permission` `v8.5.2` installed; `role`, `permission`, `role_or_permission` aliases registered)  
 **Target Consumers:** Future Flutter Android Apps (Customer App & Mistri Partner App)  
-**Implementation Status:** `NOT IMPLEMENTED` (`PROPOSED` / `FINALIZED` contract awaiting Phase 1+ implementation)
+**Implementation Status:**  
+- **API Foundation (`routes/api.php`, `routes/api/v1/*.php`, `BaseApiController`, JSON exception rendering, `/api/v1/health`):** `IMPLEMENTED`  
+- **Business Endpoints below:** `NOT IMPLEMENTED` (`PROPOSED` / `FINALIZED` contract awaiting Phase 1 Step 3+ implementation)
 
 ---
 

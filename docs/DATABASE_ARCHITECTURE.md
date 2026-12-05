@@ -3,7 +3,8 @@
 **Database:** MySQL (`mistri_da`, `utf8mb4_unicode_ci`, `InnoDB`)  
 **Implementation Status:**  
 - **Base Laravel tables (9 tables):** `IMPLEMENTED` (`users`, `password_reset_tokens`, `sessions`, `cache`, `cache_locks`, `jobs`, `job_batches`, `failed_jobs`, `migrations`)  
-- **All Domain & RBAC tables below:** `NOT IMPLEMENTED` (`FINALIZED` / `PROPOSED` design awaiting Phase 1+ migrations)
+- **Phase 1 Auth & Profile Migrations (`2026_12_05_105801`–`105807`):** `IMPLEMENTED (SQLite Verified)` / `PENDING` on MySQL `mistri_da` (awaiting approval)  
+- **Remaining Domain tables below:** `NOT IMPLEMENTED` (`FINALIZED` / `PROPOSED` design; see [Phase 1 Migration Plan](DATABASE_MIGRATION_PLAN.md))
 
 ---
 
@@ -92,7 +93,7 @@ Standard `spatie/laravel-permission` tables:
 - **26. `integration_settings`:** `id`, `category` (`ENUM('auth','payment','notification')`), `provider_key` (`VARCHAR(80)`), `is_enabled` (`BOOLEAN DEFAULT 0`), `is_default` (`BOOLEAN DEFAULT 0`), `public_config` (`JSON NULL`), `encrypted_credentials` (`TEXT NULL`, Laravel `Crypt`), `updated_by` (`FK -> users.id NULL`), `created_at`, `updated_at`. `UNIQUE(category, provider_key)`.
 - **27. `activity_logs`:** `id`, `user_id` (`FK NULL`), `action` (`VARCHAR(100)`), `subject_type` (`VARCHAR(150)`), `subject_id` (`BIGINT UNSIGNED`), `properties` (`JSON NULL`), `ip_address` (`VARCHAR(45) NULL`), `created_at`, `updated_at`.
 - **28. `auth_audit_logs`:** `id`, `user_id` (`FK NULL`), `event` (`VARCHAR(60)`), `auth_method` (`VARCHAR(40)`), `identifier_masked` (`VARCHAR(120) NULL`), `status` (`ENUM('success','failed','blocked')`), `ip_address` (`VARCHAR(45) NULL`), `user_agent` (`VARCHAR(500) NULL`), `meta` (`JSON NULL`), `created_at`, `updated_at`.
-- **29. `user_devices`:** `id`, `user_id` (`FK -> users.id`), `platform` (`ENUM('android','ios','web')`), `device_id` (`VARCHAR(150) NULL`), `fcm_token` (`VARCHAR(500) UNIQUE`), `device_name` (`VARCHAR(150) NULL`), `app_version` (`VARCHAR(40) NULL`), `last_active_at` (`TIMESTAMP NULL`), `created_at`, `updated_at`.
+- **29. `user_devices`:** `id`, `user_id` (`FK -> users.id`), `platform` (`VARCHAR(20)`), `device_id` (`VARCHAR(150) NULL`), `fcm_token` (`TEXT NULL`), `fcm_token_hash` (`CHAR(64) NULL UNIQUE`, SHA-256), `device_name` (`VARCHAR(150) NULL`), `app_version` (`VARCHAR(40) NULL`), `last_active_at` (`TIMESTAMP NULL`), `created_at`, `updated_at`.
 - **30. `daily_analytics`:** `id`, `metric_date` (`DATE`), `city_id` (`FK -> cities.id NULL`), `total_bookings`, `completed_bookings`, `cancelled_bookings`, `expired_bookings`, `gross_revenue` (`DECIMAL(12,2)`), `total_commission` (`DECIMAL(12,2)`), `created_at`, `updated_at`. `UNIQUE(metric_date, city_id)`.
 
 ### Module 31: Customer Premium Subscriptions & Priority (`NOT IMPLEMENTED` / `PROPOSED`)

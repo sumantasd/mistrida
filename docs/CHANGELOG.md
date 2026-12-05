@@ -4,6 +4,65 @@ All notable planning, architecture, and development changes are recorded here.
 
 ---
 
+## [Phase 1 – Step 3C MySQL Migration & RBAC Seeder] – 2026-12-05
+### Executed & Verified
+- Executed `php artisan migrate --force` on `mistri_da` (`10.11.16-MariaDB`): all 9 pending migrations ran cleanly in Batch 2 (`12/12` `[Ran]`, `21` total tables).
+- Executed `php artisan db:seed --class=RoleAndPermissionSeeder --force`: seeded 5 roles (`super_admin`, `admin`, `staff`, `customer`, `mistri`) and 15 baseline permissions with `0` users assigned.
+- Verified `php artisan test` (`10 passed`, `42 assertions` on SQLite `:memory:`) and updated `docs/MYSQL_PRE_MIGRATION_AUDIT.md` and `docs/TASK_TRACKER.md`.
+
+---
+
+## [Phase 1 – Step 3C Backup & Verification] – 2026-12-05
+### Added / Verified
+- Created timestamped MySQL backup `storage/app/private/backup_mistri_da_20261205_110524.sql` (`8,652` bytes, SHA-256 `457CC1D8F9BDE49F7D0F90F48C7CADD84B1B580385D819A815DE10BAD94B1E97`).
+- Verified all 9 existing table definitions, complete dump footer, and Git exclusion (`git check-ignore`).
+- Documented backup verification and safe temporary-database restore steps in `docs/MYSQL_PRE_MIGRATION_AUDIT.md` and updated `docs/TASK_TRACKER.md`.
+
+---
+
+## [Phase 1 – Step 3C MySQL Pre-Migration Safety Audit] – 2026-12-05
+### Audited
+- Performed read-only safety audit of MySQL/MariaDB (`10.11.16-MariaDB`, `mistri_da`), all 9 existing tables (`users` has `0` rows), all 9 pending migrations, `mysqldump.exe` availability, and SQLite `:memory:` test isolation (`10 passed`).
+- Created `docs/MYSQL_PRE_MIGRATION_AUDIT.md` (`SAFE TO PROCEED`) and updated `docs/TASK_TRACKER.md`.
+
+---
+
+## [Phase 1 – Step 3B Database Foundation Implementation] – 2026-12-05
+### Added / Updated
+- Created 5 PHP Backed Enums in `app/Enums/` (`UserStatus`, `MistriVerificationStatus`, `OtpChannel`, `OtpPurpose`, `AuthAuditStatus`).
+- Created 7 forward-only migrations (`2026_12_05_105801`–`105807`) for `users` extension, `customer_profiles`, `mistri_profiles`, `otp_verifications`, `auth_audit_logs`, `user_devices` (`fcm_token` TEXT + `fcm_token_hash` CHAR(64) UNIQUE), and `integration_settings`.
+- Updated `App\Models\User` and created `CustomerProfile`, `MistriProfile`, `OtpVerification`, `AuthAuditLog`, `UserDevice`, and `IntegrationSetting` (with `encrypted:array` + `$hidden` credentials).
+- Created idempotent `database/seeders/RoleAndPermissionSeeder.php` for the 5 core roles (`super_admin`, `admin`, `staff`, `customer`, `mistri`) and baseline permissions.
+- Created `tests/Feature/DatabaseFoundationTest.php` and verified all 10 tests (`42` assertions) pass on isolated SQLite `:memory:` without touching MySQL `mistri_da`.
+- Updated `docs/DATABASE_MIGRATION_PLAN.md`, `docs/DATABASE_ARCHITECTURE.md`, `docs/SECURITY_ARCHITECTURE.md`, and `docs/TASK_TRACKER.md`.
+
+---
+
+## [Phase 1 – Step 3A Database Migration Plan] – 2026-12-05
+### Added / Updated
+- Created `docs/DATABASE_MIGRATION_PLAN.md` detailing the forward-only Phase 1 migration order, columns, types, nullability, defaults, FKs, indexes, Sanctum token lifecycle, Spatie RBAC alignment, and SQLite vs MySQL compatibility considerations.
+- Updated `docs/DATABASE_ARCHITECTURE.md` and `docs/TASK_TRACKER.md` to link the Phase 1 migration plan and distinguish published pending package migrations from unimplemented domain migrations.
+
+---
+
+## [Phase 1 – Step 2 Package Setup & API Foundation] – 2026-12-05
+### Added / Configured
+- Enabled isolated SQLite `:memory:` testing in `phpunit.xml` (`DB_CONNECTION=sqlite`, `DB_DATABASE=:memory:`).
+- Installed `laravel/sanctum` (`v4.5.0`) via `php artisan install:api --without-migration-prompt` and `spatie/laravel-permission` (`v8.5.2`), publishing `config/sanctum.php`, `config/permission.php`, and package migrations (not yet run).
+- Added `HasApiTokens` and `HasRoles` traits to `App\Models\User`.
+- Registered Spatie middleware aliases (`role`, `permission`, `role_or_permission`) and `/api/*` JSON exception rendering in `bootstrap/app.php`.
+- Created `app/Http/Controllers/Api/V1/BaseApiController.php` and modular `/api/v1/` route files under `routes/api/v1/` (`auth.php`, `customer.php`, `mistri.php`, `services.php`, `bookings.php`, `subscriptions.php`, `notifications.php`) wired into `routes/api.php` with `/api/v1/health`.
+- Updated `docs/API_ARCHITECTURE.md`, `docs/DEVELOPMENT_ROADMAP.md`, and `docs/TASK_TRACKER.md`.
+
+---
+
+## [Phase 1 – Step 1 Inspection] – 2026-12-05
+### Inspected
+- Completed Phase 1 Step 1 read-only inspection of Laravel `12.75.0`, PHP `8.4.27`, `composer.json`/`composer.lock`, `User` model, `config/auth.php`, `bootstrap/app.php`, `phpunit.xml`, and `mistri_da` migration status.
+- Updated `docs/TASK_TRACKER.md` to record Phase 1 Step 1 inspection (`IMPLEMENTED`) while keeping Phase 1 implementation `NOT IMPLEMENTED`.
+
+---
+
 ## [Phase 0 – Consistency Audit] – 2026-12-05
 ### Fixed
 - `docs/MISTRI_DA_ARCHITECTURE.md`: Reordered Section `5.3` (`Booking Status Lifecycle`) before `5.4` and `5.5`; synced Section 8 database overview with `customer_membership_tier`, `priority_level`, `is_premium_only`, `is_priority_support`, and Module 31 subscription tables; synced Section 9 API endpoints with subscription routes, priority queue ordering, and `[FUTURE]` payment markers.

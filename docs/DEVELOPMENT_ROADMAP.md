@@ -17,9 +17,9 @@
 - **Acceptance Criteria:** All docs created/updated, Git baseline committed without secrets, cross-review audit complete.
 - **Completion Status:** `COMPLETED` (ready for Phase 1 approval).
 
-### Phase 1 — Core Authentication & RBAC (`NOT IMPLEMENTED`)
+### Phase 1 — Core Authentication & RBAC (`IN PROGRESS` – Step 2 Complete)
 - **Objective:** Implement unified `users` extensions, `spatie/laravel-permission` (5 roles), Sanctum, Admin-managed auth settings, WhatsApp OTP (pending provider docs), Email+Password, and optional Firebase Phone OTP.
-- **Dependencies:** Phase 0 approval; install `laravel/sanctum`, `spatie/laravel-permission`; review official WhatsApp OTP provider docs.
+- **Dependencies:** Phase 0 approval; `laravel/sanctum` (`v4.5.0`) & `spatie/laravel-permission` (`v8.5.2`) installed (`IMPLEMENTED`); review official WhatsApp OTP provider docs (`PENDING INTEGRATION`).
 - **Features:** Unified login/register, OTP hashing/cooldown/rate-limiting, `auth_audit_logs`, `integration_settings` (encrypted), `user_devices`, account linking.
 - **Database Requirements:** Extend `users`, Spatie tables, `personal_access_tokens`, `otp_verifications`, `auth_audit_logs`, `integration_settings`, `user_devices`.
 - **Expected Routes/Endpoints:** `/api/v1/auth/config`, `/api/v1/auth/whatsapp/otp/*`, `/api/v1/auth/login`, `/api/v1/auth/register`, `/api/v1/auth/firebase/login`, `/api/v1/auth/me`, `/api/v1/auth/devices`, `/api/v1/auth/link/*`.

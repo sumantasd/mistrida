@@ -10,7 +10,12 @@ Last Updated: 2026-12-05
 | **Phase 0** | Create architecture, database, API, security, roadmap, tracker, changelog, and rules docs | `IMPLEMENTED` | All 7 new docs created; `README.md` & `MISTRI_DA_ARCHITECTURE.md` updated |
 | **Phase 0** | Approve initial Git commit & `.gitignore` review | `IMPLEMENTED` | Committed `59cb64d` (`chore: establish Mistri Da project foundation`) |
 | **Phase 0** | Document Customer Premium Subscription & Booking Priority rules | `IMPLEMENTED` | Updated architecture, database, API, roadmap, tracker & changelog |
-| **Phase 1** | Core Authentication & Spatie RBAC | `NOT IMPLEMENTED` | `PENDING INTEGRATION`: WhatsApp OTP provider docs review |
+| **Phase 1 (Step 1)** | Authentication Foundation Inspection & Implementation Plan | `IMPLEMENTED` | Baseline inspected; implementation plan approved |
+| **Phase 1 (Step 2)** | Secure Package Setup (`laravel/sanctum`, `spatie/laravel-permission`), SQLite `:memory:` PHPUnit & `/api/v1/` Foundation | `IMPLEMENTED` | Sanctum `v4.5.0` & Spatie `v8.5.2` installed; `routes/api/v1/*` & `BaseApiController` created; business endpoints `NOT IMPLEMENTED` |
+| **Phase 1 (Step 3A)** | Database Schema Review & Phase 1 Migration Plan | `IMPLEMENTED` | Created `docs/DATABASE_MIGRATION_PLAN.md` |
+| **Phase 1 (Step 3B)** | Phase 1 Database Foundation (Migrations, Models, Enums, `RoleAndPermissionSeeder`, SQLite Tests) | `IMPLEMENTED` | Verified on SQLite `:memory:` (`10 passed`) |
+| **Phase 1 (Step 3C)** | MySQL Pre-Migration Audit, Verified Backup, Migrations & RBAC Seeder (`mistri_da`) | `IMPLEMENTED` | Backup `backup_mistri_da_20261205_110524.sql` verified; 12/12 migrations `[Ran]`; 21 tables; 5 roles & 15 permissions seeded |
+| **Phase 1 (Step 4+)** | OTP Services, Auth Controllers & Rate Limiters | `NOT IMPLEMENTED` | `PENDING INTEGRATION`: WhatsApp OTP provider docs review |
 | **Phase 2** | Admin Panel Foundation (Blade + Livewire + Tailwind) | `NOT IMPLEMENTED` | — |
 | **Phase 3** | Customer & Mistri Management + KYC Verification | `NOT IMPLEMENTED` | — |
 | **Phase 4** | Service Categories, Services, Pricing & Offers | `NOT IMPLEMENTED` | — |
