@@ -10,3 +10,33 @@
     --font-sans: 'Instrument Sans', ui-sans-serif, system-ui, sans-serif, 'Apple Color Emoji', 'Segoe UI Emoji',
         'Segoe UI Symbol', 'Noto Color Emoji';
 }
+
+@layer base {
+    #admin-shell input:not([type='checkbox']):not([type='radio']):not([type='file']):not([type='hidden']):not([type='range']):not([type='color']),
+    #admin-shell select,
+    #admin-shell textarea {
+        background-color: #ffffff;
+        border: 1px solid #cbd5e1;
+        border-radius: 0.5rem;
+        padding: 0.5rem 0.75rem;
+        color: #0f172a;
+        line-height: 1.4;
+        transition: border-color 150ms ease, box-shadow 150ms ease;
+    }
+
+    #admin-shell input:not([type='checkbox']):not([type='radio']):not([type='file']):not([type='hidden']):not([type='range']):not([type='color']):focus,
+    #admin-shell select:focus,
+    #admin-shell textarea:focus {
+        outline: none;
+        border-color: #ff6b00;
+        box-shadow: 0 0 0 3px rgba(255, 107, 0, 0.15);
+    }
+
+    #admin-shell input[type='checkbox'],
+    #admin-shell input[type='radio'] {
+        width: 1rem;
+        height: 1rem;
+        accent-color: #ff6b00;
+        cursor: pointer;
+    }
+}

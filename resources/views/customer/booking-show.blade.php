@@ -1,0 +1,110 @@
+@extends('layouts.website')
+
+@section('content')
+<div class="bg-[#F8FAFC] border-t border-slate-100">
+    <div class="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 py-8 sm:py-10 space-y-6">
+        <div class="flex items-center justify-between gap-4">
+            <div>
+                <p class="font-mono text-xs font-bold text-[#FF7900]">{{ $booking->booking_number }}</p>
+                <h1 class="text-2xl font-extrabold text-[#092D55]">{{ $booking->service_name_snapshot }}</h1>
+            </div>
+            <a href="{{ route('customer.dashboard') }}" class="rounded-xl border border-slate-300 bg-white px-4 py-2 text-xs font-semibold text-[#092D55]">
+                &larr; My Bookings
+            </a>
+        </div>
+
+        @if ($booking->status === \App\Enums\BookingStatus::Rejected)
+            <div class="rounded-2xl bg-rose-50 border border-rose-200 p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                <div>
+                    <p class="text-sm font-bold text-rose-800">Selected Mistri Could Not Accept</p>
+                    <p class="text-xs text-rose-700 mt-0.5">{{ $booking->rejection_reason ?: 'Please select another verified Mistri for this service.' }}</p>
+                </div>
+                @if ($booking->service)
+                    <a href="{{ route('website.services.mistris', $booking->service->slug) }}" class="rounded-xl bg-[#FF7900] px-4 py-2.5 text-xs font-bold text-white shrink-0">
+                        Select Another Mistri
+                    </a>
+                @endif
+            </div>
+        @endif
+
+        @php
+            $latestPayment = $booking->payments->sortByDesc('id')->first();
+            $mistriAvatar = $booking->mistri?->mistriProfile?->avatarUrl() ?? \App\Support\MistriAvatar::url(null);
+            $timelineSteps = [
+                'pending' => 'Booked',
+                'accepted' => 'Accepted',
+                'confirmed' => 'Confirmed',
+                'in_progress' => 'In Progress',
+                'completed' => 'Completed',
+            ];
+            $currentStatusValue = $booking->status?->value ?? 'pending';
+            $stepKeys = array_keys($timelineSteps);
+            $activeStepIndex = array_search($currentStatusValue, $stepKeys, true);
+        @endphp
+
+        @if($activeStepIndex !== false)
+            <section class="bg-white rounded-2xl border border-slate-200 p-5 sm:p-6 shadow-xs">
+                <h2 class="text-sm font-extrabold text-[#0A2540] mb-4">Booking Progress</h2>
+                <div class="grid grid-cols-5 gap-2">
+                    @foreach($timelineSteps as $stepKey => $stepLabel)
+                        @php
+                            $idx = array_search($stepKey, $stepKeys, true);
+                            $isDone = $idx <= $activeStepIndex;
+                            $isCurrent = $idx === $activeStepIndex;
+                        @endphp
+                        <div class="flex flex-col items-center text-center gap-1.5">
+                            <div class="w-7 h-7 sm:w-8 sm:h-8 rounded-full flex items-center justify-center text-xs font-extrabold border-2 transition {{ $isCurrent ? 'bg-[#FF6B00] border-[#FF6B00] text-white' : ($isDone ? 'bg-[#0A2540] border-[#0A2540] text-white' : 'bg-white border-slate-200 text-slate-400') }}">
+                                {{ $idx + 1 }}
+                            </div>
+                            <span class="text-[10px] sm:text-xs font-bold leading-tight {{ $isDone ? 'text-[#0A2540]' : 'text-slate-400' }}">
+                                {{ $stepLabel }}
+                            </span>
+                        </div>
+                    @endforeach
+                </div>
+            </section>
+        @endif
+
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
+            <div class="bg-white rounded-2xl border border-slate-200 p-6 space-y-3">
+                <h2 class="text-base font-extrabold text-[#092D55]">Selected Mistri</h2>
+                <div class="flex items-center gap-3.5">
+                    <img src="{{ $mistriAvatar }}" alt="{{ $booking->mistri?->name }}" class="w-12 h-12 rounded-xl object-cover border border-slate-200 bg-[#F4F7FB] shrink-0">
+                    <div>
+                        <p class="text-sm font-bold text-[#092D55]">{{ $booking->mistri?->name }}</p>
+                        <p class="text-xs text-slate-500">Booking Status: <span class="font-bold text-[#FF7900]">{{ $booking->status?->label() }}</span></p>
+                    </div>
+                </div>
+                <p class="text-xs text-slate-600">Scheduled: {{ $booking->scheduled_date?->format('d M Y') }} at {{ $booking->scheduled_time }}</p>
+                <p class="text-xs text-slate-600">Address: {{ $booking->address_snapshot['line_1'] ?? ($booking->address_snapshot['address_line_1'] ?? '') }}</p>
+            </div>
+
+            <div class="bg-white rounded-2xl border border-slate-200 p-6 space-y-2.5 text-xs sm:text-sm">
+                <h2 class="text-base font-extrabold text-[#092D55]">Price &amp; Payment</h2>
+                <div class="flex justify-between"><span>Base Price</span><span>&#8377;{{ number_format((float) $booking->service_base_price_snapshot, 2) }}</span></div>
+                @if ((float) $booking->inspection_fee_snapshot > 0)
+                    <div class="flex justify-between"><span>Inspection Fee</span><span>&#8377;{{ number_format((float) $booking->inspection_fee_snapshot, 2) }}</span></div>
+                @endif
+                @if ((float) $booking->addons_total_snapshot > 0)
+                    <div class="flex justify-between"><span>Add-ons</span><span>&#8377;{{ number_format((float) $booking->addons_total_snapshot, 2) }}</span></div>
+                @endif
+                @if ((float) $booking->discount_amount_snapshot > 0)
+                    <div class="flex justify-between text-emerald-700"><span>Discount</span><span>-&#8377;{{ number_format((float) $booking->discount_amount_snapshot, 2) }}</span></div>
+                @endif
+                <div class="pt-2 border-t border-slate-100 flex justify-between font-extrabold text-[#092D55]">
+                    <span>Total Payable</span>
+                    <span>&#8377;{{ number_format((float) $booking->estimated_total_snapshot, 2) }}</span>
+                </div>
+                @if ($latestPayment)
+                    <div class="pt-2 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2 text-xs">
+                        <span class="text-slate-600">Payment Method: <strong class="text-[#092D55]">{{ $latestPayment->payment_method?->label() }}</strong></span>
+                        <span class="rounded-full px-2.5 py-0.5 font-bold {{ $latestPayment->status === \App\Enums\PaymentStatus::Paid ? 'bg-emerald-50 text-emerald-700' : 'bg-amber-50 text-amber-800' }}">
+                            {{ $latestPayment->status?->label() }}
+                        </span>
+                    </div>
+                @endif
+            </div>
+        </div>
+    </div>
+</div>
+@endsection

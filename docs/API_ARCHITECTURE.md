@@ -9,6 +9,10 @@
 - **OTP Request & Verify Endpoints (`POST /api/v1/auth/otp/request`, `POST /api/v1/auth/otp/verify`):** `IMPLEMENTED` (service-backed, rate-limited, informational only)  
 - **Customer & Mistri Registration, Login, Logout & Auth Config (`/api/v1/auth/config`, `/register/customer`, `/register/mistri`, `/login/customer`, `/login/mistri`, `/logout`):** `IMPLEMENTED` (atomic server-side OTP consumption, Spatie role isolation, Sanctum Bearer tokens)  
 - **Device Management API (`/api/v1/auth/devices*`):** `IMPLEMENTED` (shared `auth:sanctum` endpoints, `UserDevicePolicy`, SHA-256 `fcm_token_hash` upsert, `UserDeviceResource` hiding raw tokens; push notification delivery `NOT IMPLEMENTED`)  
+- **Admin Customer, Mistri & KYC API (`/api/v1/admin/customers*`, `/api/v1/admin/mistris*`, `/api/v1/admin/kyc*`):** `IMPLEMENTED` (`auth:sanctum`, `role:super_admin|admin|staff`, Spatie `permission:customers.manage` / `mistris.manage` / `mistris.verify`, private KYC streaming)
+- **Mistri Self-Service Operations API (`/api/v1/mistri/categories-skills`, `/availability*`, `/service-areas`):** `IMPLEMENTED` (`auth:sanctum`, `ability:mistri`, `role:mistri`, scoped strictly to authenticated Mistri's own profile)
+- **Admin & Public Services Catalog API (`/api/v1/admin/services*`, `/api/v1/services/categories`, `/api/v1/services`, `/api/v1/services/{slug}`):** `IMPLEMENTED` (Admin endpoints permission-protected; public endpoints return only active categories, subcategories, services, add-ons, and FAQs)
+- **Booking APIs (`/api/v1/customer/services/{serviceId}/eligible-mistris`, `/api/v1/customer/bookings*`, `/api/v1/mistri/bookings*`, `/api/v1/admin/bookings*`):** `IMPLEMENTED` (Sanctum + exact role/ability isolation, ownership enforcement, server-side pricing snapshots, consent-based Admin reassignment)
 - **Remaining Business, Email/Firebase Auth & Account Linking Endpoints below:** `NOT IMPLEMENTED` (`PROPOSED` / `FINALIZED` contract awaiting implementation)
 
 ---
@@ -52,7 +56,7 @@ Validation/auth errors return standard HTTP status codes (`401`, `403`, `404`, `
 - `POST /api/v1/customer/bookings/{id}/select-mistri` *(customer-consented selection of another Mistri after rejection/1-hour expiry)*
 - `POST /api/v1/customer/bookings/{id}/payments/initiate` *(FUTURE – Inactive in initial release; Cash on Service / direct settlement active)*
 - `POST /api/v1/customer/payments/verify` *(FUTURE – Razorpay signature verification)*
-- `POST /api/v1/customer/bookings/{id}/review` (verified completed bookings only)
+- `POST /api/v1/customer/bookings/{id}/review` (`POST /api/v1/customer/bookings/{bookingId}/review`, `GET /api/v1/customer/reviews` — completed bookings only, 1 per booking)
 - `GET /api/v1/subscriptions/plans` *(Active/available Premium plans)*
 - `GET /api/v1/customer/subscription` & `GET /api/v1/customer/subscription/history` *(Current membership status & renewal history)*
 - `POST /api/v1/customer/subscription/checkout` *(FUTURE – Manual renewal via configurable gateway)*
@@ -65,6 +69,58 @@ Validation/auth errors return standard HTTP status codes (`401`, `403`, `404`, `
 - `GET /api/v1/mistri/earnings` & `GET /api/v1/mistri/payouts`
 
 ### 2.5 Shared & Webhooks (`/api/v1/...`)
-- `GET /api/v1/notifications`, `POST /api/v1/notifications/{id}/read`, `POST /api/v1/notifications/read-all`
-- `POST /api/v1/enquiries`, `GET|POST /api/v1/support/tickets`, `GET|POST /api/v1/support/tickets/{id}/messages`
+- `GET /api/v1/notifications` (`unread-count`, `POST /read-all`, `POST /{notificationId}/read` — Customer & Mistri ownership-scoped `in_app` notifications)
+- **Admin Notifications (`role:super_admin|admin|staff` + `permission:notifications.*`):**
+  - `GET /api/v1/admin/notifications`, `GET .../templates`, `GET .../settings`, `GET .../{logId}` (`notifications.view`)
+  - `POST /api/v1/admin/notifications/send`, `POST .../{logId}/retry` (`notifications.send`)
+  - `POST|DELETE /api/v1/admin/notifications/templates*` (`notifications.templates.manage`), `PUT .../settings` (`notifications.settings.manage`)
+- `POST /api/v1/enquiries`, `GET|POST /api/v1/support/tickets`, `GET|POST /api/v1/support/tickets/{id}/messages` (`Customer/Mistri`: `/api/v1/{customer,mistri}/support*`; `Admin`: `/api/v1/admin/support*` with `support.{view,manage,assign,escalate}`)
 - `POST /api/v1/webhooks/razorpay` (HMAC signature verified, idempotent)
+
+### 2.6 Payments & Finance Endpoints (`IMPLEMENTED` – Phase 2.8)
+- **Customer (`ability:customer`):** `GET /api/v1/customer/payments`, `GET /api/v1/customer/bookings/{bookingId}/payment`, `POST /api/v1/customer/bookings/{bookingId}/payment/cash-instructions`
+- **Mistri (`ability:mistri`):** `GET /api/v1/mistri/earnings/summary`, `GET /api/v1/mistri/earnings`, `GET /api/v1/mistri/payouts`, `POST /api/v1/mistri/payouts`, `GET /api/v1/mistri/bookings/{bookingId}/payment`
+- **Admin (`role:super_admin|admin|staff` + exact `permission:*`):**
+  - `GET /api/v1/admin/finance/payments`, `POST /api/v1/admin/finance/payments`, `GET /api/v1/admin/finance/payments/{paymentId}`
+  - `POST /api/v1/admin/finance/payments/{paymentId}/confirm-cash`, `POST .../fail`, `POST .../cancel`
+  - `GET|POST /api/v1/admin/finance/commissions`, `GET /api/v1/admin/finance/earnings`
+  - `GET /api/v1/admin/finance/payouts`, `POST .../review`, `POST .../process`
+  - `GET /api/v1/admin/finance/refunds`, `POST /api/v1/admin/finance/payments/{paymentId}/refunds`, `POST .../review`, `POST .../process`
+  - `GET /api/v1/admin/finance/reports`, `GET|PUT /api/v1/admin/finance/gateway`, `GET|PUT /api/v1/admin/finance/settings`
+
+### 2.7 Multi-Payment Gateway & Webhook Endpoints (`IMPLEMENTED` – Phase 2.8.1)
+- **Public (`GET /api/v1/payments/config`):** Returns safe checkout options (`currency`, `cash_on_service_enabled`, `online_payment_enabled`, `active_online_gateway`, `active_environment`, `available_methods`).
+- **Customer (`ability:customer`):** `POST /api/v1/customer/bookings/{bookingId}/payment/online`, `POST /api/v1/customer/payments/{paymentId}/verify`, `GET /api/v1/customer/payments/{paymentId}/status`
+- **Webhooks (`throttle:60,1`):**
+  - `POST /api/v1/webhooks/phonepe` (PhonePe v2 `Authorization: SHA256(...)` or `x-phonepe-checksum-signature`)
+  - `POST /api/v1/webhooks/cashfree` (Cashfree `x-webhook-signature` + `x-webhook-timestamp`)
+  - `POST /api/v1/webhooks/razorpay` (Razorpay `X-Razorpay-Signature`)
+- **Admin Multi-Gateway (`role:super_admin|admin|staff` + `payments.gateway.*`):**
+  - `GET /api/v1/admin/finance/gateways`, `GET /api/v1/admin/finance/gateways/history`, `GET /api/v1/admin/finance/webhooks` (`payments.gateway.view`)
+  - `PUT /api/v1/admin/finance/gateways/{providerKey}`, `POST /api/v1/admin/finance/gateways/history/{historyId}/rollback` (`payments.gateway.manage`)
+  - `POST /api/v1/admin/finance/gateways/{providerKey}/test` (`payments.gateway.test`)
+  - `POST /api/v1/admin/finance/gateways/{providerKey}/activate|deactivate` (`payments.gateway.activate`)
+- **Admin Security & Audit (`role:super_admin|admin|staff` + `permission:audit_logs.view`):**
+  - `GET /api/v1/admin/audit-logs/activity`, `GET /api/v1/admin/audit-logs/activity/{id}`
+  - `GET /api/v1/admin/audit-logs/auth`, `GET /api/v1/admin/audit-logs/auth/{id}`
+- **Admin System Settings (`role:super_admin|admin|staff` + `permission:auth.settings.manage`):**
+  - `GET /api/v1/admin/settings`, `PUT /api/v1/admin/settings/{general,booking,auth-otp}`, `PUT /api/v1/admin/settings/integrations/{providerKey}`
+- **Admin Location Management (`role:super_admin|admin|staff` + `permission:locations.manage`):**
+  - `GET|POST /api/v1/admin/locations/cities`, `PUT /api/v1/admin/locations/cities/{cityId}`, `PATCH .../toggle-status`, `DELETE .../cities/{cityId}`
+  - `GET|POST /api/v1/admin/locations/service-areas`, `PUT /api/v1/admin/locations/service-areas/{areaId}`, `PATCH .../toggle-status`, `DELETE .../service-areas/{areaId}`
+- **Customer Offers & Banners (`ability:customer`):**
+  - `GET /api/v1/customer/offers`, `POST /api/v1/customer/offers/validate-coupon`, `GET /api/v1/customer/offers/redemptions`, `GET /api/v1/customer/banners` (plus optional `coupon_code` on `POST /api/v1/customer/bookings`)
+- **Admin Offers & Marketing (`role:super_admin|admin|staff` + `permission:offers.{view,manage}|campaigns.manage|banners.manage`):**
+  - `GET|POST /api/v1/admin/offers`, `PUT /api/v1/admin/offers/{offerId}`, `PATCH /api/v1/admin/offers/{offerId}/toggle-status`, `GET /api/v1/admin/offers/redemptions`, `GET /api/v1/admin/offers/analytics`
+  - `GET|POST /api/v1/admin/offers/campaigns`, `POST /api/v1/admin/offers/campaigns/{campaignId}/dispatch`, `GET|POST /api/v1/admin/offers/banners`
+- **Customer Subscriptions (`ability:customer`):**
+  - `GET /api/v1/customer/subscriptions/{plans,current,benefits,history}`, `POST /api/v1/customer/subscriptions/{purchase,renew}`, `POST /api/v1/customer/subscriptions/payments/{paymentId}/verify`, `POST /api/v1/customer/subscriptions/{subscriptionId}/cancel`
+- **Admin Subscriptions (`role:super_admin|admin|staff` + `permission:subscriptions.*`):**
+  - `GET /api/v1/admin/subscriptions/{,plans,plans/{planId},payments,analytics,settings,{subscriptionId}}`, `POST|PUT|PATCH|DELETE /api/v1/admin/subscriptions/plans*`, `POST /api/v1/admin/subscriptions/manual-activate`, `POST /api/v1/admin/subscriptions/{subscriptionId}/manual-deactivate`, `PUT /api/v1/admin/subscriptions/settings`
+- **Admin Reports & Analytics (`role:super_admin|admin|staff` + `permission:reports.view` / `reports.export`):**
+  - `GET /api/v1/admin/reports/{overview,bookings,revenue,customers,mistris,services,payments,subscriptions,offers,support-reviews}` (`reports.view`)
+  - `GET /api/v1/admin/reports/export?type={bookings|revenue|customers|mistris|services|payments|subscriptions|offers|support_reviews}` (`reports.export`, streaming CSV with formula-injection protection)
+- **Public Website APIs (`/api/v1/website/*`, published-only, rate-limited inquiries):**
+  - `GET /api/v1/website/{homepage,pages/{slug},navigation,footer,banners,testimonials,settings}`, `POST /api/v1/website/inquiries` (`throttle:5,1`)
+- **Admin Website CMS (`role:super_admin|admin|staff` + `permission:website.*`):**
+  - `GET /api/v1/admin/website/{dashboard,pages,homepage,navigation,inquiries}`, `POST|PUT|DELETE /api/v1/admin/website/pages*`, `POST /api/v1/admin/website/pages/{pageId}/publish`, `PUT /api/v1/admin/website/homepage/{sectionId}`, `POST /api/v1/admin/website/navigation`, `POST|DELETE /api/v1/admin/website/media*`, `PATCH /api/v1/admin/website/{testimonials/{reviewId},inquiries/{inquiryId}}`

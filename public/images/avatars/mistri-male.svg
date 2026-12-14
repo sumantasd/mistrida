@@ -1,0 +1,47 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 260" fill="none">
+  <defs>
+    <linearGradient id="bgMale" x1="0" y1="0" x2="240" y2="260" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#EEF4FB"/>
+      <stop offset="100%" stop-color="#DCE8F6"/>
+    </linearGradient>
+    <linearGradient id="shirtMale" x1="120" y1="158" x2="120" y2="260" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#0E3F78"/>
+      <stop offset="100%" stop-color="#061D36"/>
+    </linearGradient>
+  </defs>
+  <rect width="240" height="260" rx="28" fill="url(#bgMale)"/>
+  <circle cx="195" cy="48" r="46" fill="#FF7900" fill-opacity="0.12"/>
+  <circle cx="42" cy="212" r="54" fill="#092D55" fill-opacity="0.06"/>
+  <!-- Shoulders / Navy Polo -->
+  <path d="M36 260c4-56 38-88 84-88s80 32 84 88H36z" fill="url(#shirtMale)"/>
+  <!-- Orange Collar Trim -->
+  <path d="M88 172l32 28 32-28" stroke="#FF7900" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M96 172l24 20 24-20" fill="#092D55"/>
+  <!-- Neck -->
+  <rect x="103" y="138" width="34" height="38" rx="14" fill="#E6A87C"/>
+  <!-- Ears -->
+  <circle cx="77" cy="102" r="10" fill="#E6A87C"/>
+  <circle cx="163" cy="102" r="10" fill="#E6A87C"/>
+  <!-- Face -->
+  <rect x="78" y="54" width="84" height="96" rx="42" fill="#F2BE96"/>
+  <!-- Beard & Mustache -->
+  <path d="M78 106c0 26 18 44 42 44s42-18 42-44c-4 10-14 18-42 18s-38-8-42-18z" fill="#1E293B"/>
+  <path d="M98 118c6-5 38-5 44 0-6 5-38 5-44 0z" fill="#1E293B"/>
+  <!-- Smile -->
+  <path d="M107 125c7 6 19 6 26 0" stroke="#FFFFFF" stroke-width="3" stroke-linecap="round"/>
+  <!-- Eyes & Eyebrows -->
+  <path d="M92 86c5-4 13-4 18 0" stroke="#1E293B" stroke-width="3.5" stroke-linecap="round"/>
+  <path d="M130 86c5-4 13-4 18 0" stroke="#1E293B" stroke-width="3.5" stroke-linecap="round"/>
+  <circle cx="101" cy="97" r="4" fill="#092D55"/>
+  <circle cx="139" cy="97" r="4" fill="#092D55"/>
+  <circle cx="102.5" cy="95.5" r="1.3" fill="#FFFFFF"/>
+  <circle cx="140.5" cy="95.5" r="1.3" fill="#FFFFFF"/>
+  <!-- Hair + Mistri Da Cap -->
+  <path d="M76 74c2-24 20-38 44-38s42 14 44 38c-12-8-26-11-44-11s-32 3-44 11z" fill="#092D55"/>
+  <path d="M74 68h92c-4-24-22-38-46-38S78 44 74 68z" fill="#092D55"/>
+  <rect x="72" y="64" width="96" height="9" rx="4.5" fill="#FF7900"/>
+  <circle cx="120" cy="49" r="9" fill="#FF7900"/>
+  <path d="M115 51l5-5 5 5" stroke="#FFFFFF" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+  <!-- Chest Badge -->
+  <rect x="142" y="206" width="26" height="16" rx="4" fill="#FF7900"/>
+</svg>

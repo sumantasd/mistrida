@@ -5,15 +5,16 @@
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="csrf-token" content="{{ csrf_token() }}">
     <title>Admin Login — {{ config('app.name', 'Mistri Da') }}</title>
+    @include('partials.favicons')
     @vite(['resources/css/app.css', 'resources/js/app.js'])
 </head>
-<body class="min-h-screen bg-slate-100 text-slate-900 antialiased flex items-center justify-center p-4">
+<body class="min-h-screen bg-[#F4F7FB] text-slate-900 antialiased flex items-center justify-center p-4">
     <div class="w-full max-w-md bg-white rounded-2xl shadow-lg border border-slate-200 p-6 sm:p-8">
         <div class="mb-6 text-center">
-            <div class="inline-flex items-center justify-center w-12 h-12 rounded-xl bg-amber-500 text-white font-bold text-xl mb-3">
-                MD
-            </div>
-            <h1 class="text-2xl font-bold tracking-tight text-slate-900">Mistri Da Admin</h1>
+            <img src="{{ asset('images/mistri-da-logo.png') }}"
+                 alt="Mistri Da — Home &amp; Local Services Marketplace"
+                 class="h-14 w-auto mx-auto object-contain mb-3">
+            <h1 class="text-xl font-bold tracking-tight text-[#092D55]">Mistri Da Admin</h1>
             <p class="text-sm text-slate-500 mt-1">Sign in with your authorized administrator credentials</p>
         </div>
 
@@ -74,7 +75,7 @@
             <button
                 type="submit"
                 id="admin-login-submit"
-                class="w-full rounded-lg bg-slate-900 px-4 py-2.5 text-sm font-semibold text-white hover:bg-slate-800 focus:outline-none focus:ring-2 focus:ring-slate-900/30 disabled:opacity-60 cursor-pointer transition"
+                class="w-full rounded-lg bg-[#092D55] px-4 py-2.5 text-sm font-semibold text-white hover:bg-[#072240] focus:outline-none focus:ring-2 focus:ring-[#092D55]/30 disabled:opacity-60 cursor-pointer transition"
             >
                 Sign In
             </button>

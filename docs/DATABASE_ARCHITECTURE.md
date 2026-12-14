@@ -3,7 +3,7 @@
 **Database:** MySQL (`mistri_da`, `utf8mb4_unicode_ci`, `InnoDB`)  
 **Implementation Status:**  
 - **Base Laravel tables (9 tables):** `IMPLEMENTED` (`users`, `password_reset_tokens`, `sessions`, `cache`, `cache_locks`, `jobs`, `job_batches`, `failed_jobs`, `migrations`)  
-- **Phase 1 Auth & Profile Migrations (`2026_12_05_105801`–`105807`):** `IMPLEMENTED (SQLite Verified)` / `PENDING` on MySQL `mistri_da` (awaiting approval)  
+- **Phase 1 & Phase 2 Migrations (`2026_12_05_105801`–`230000`):** `IMPLEMENTED` on MySQL `mistri_da` (20 `[Ran]` migrations including `bookings`, `booking_addons`, `booking_attachments`, `booking_status_histories`, `booking_reassignments`, `services`, `service_*`, `mistri_*`, `cities`, `service_areas`).
 - **Remaining Domain tables below:** `NOT IMPLEMENTED` (`FINALIZED` / `PROPOSED` design; see [Phase 1 Migration Plan](DATABASE_MIGRATION_PLAN.md))
 
 ---
@@ -101,3 +101,17 @@ Standard `spatie/laravel-permission` tables:
 - **`subscription_plans`:** `id`, `name` (`VARCHAR(120)`), `slug` (`VARCHAR(150) UNIQUE`), `duration_type` (`ENUM('monthly','quarterly','yearly')`), `duration_days` (`SMALLINT UNSIGNED`), `price` (`DECIMAL(10,2)`), `currency` (`CHAR(3) DEFAULT 'INR'`), `benefits` (`JSON`), `priority_weight` (`SMALLINT UNSIGNED DEFAULT 100`), `description` (`TEXT NULL`), `is_active` (`BOOLEAN DEFAULT 1`), `is_available` (`BOOLEAN DEFAULT 1`), `sort_order` (`INT UNSIGNED DEFAULT 0`), `created_at`, `updated_at`, `deleted_at`. `INDEX(is_active, is_available, sort_order)`.
 - **`customer_subscriptions`:** `id`, `customer_id` (`FK -> users.id`), `plan_id` (`FK -> subscription_plans.id`), `plan_snapshot` (`JSON`, captures plan name, duration, price, benefits at activation), `status` (`ENUM('pending','active','expired','cancelled','revoked') DEFAULT 'pending'`), `activation_source` (`ENUM('payment','admin_manual')`), `starts_at` (`TIMESTAMP NULL`), `ends_at` (`TIMESTAMP NULL`), `renewed_from_id` (`FK -> customer_subscriptions.id NULL`), `activated_by` (`FK -> users.id NULL`), `admin_notes` (`TEXT NULL`), `created_at`, `updated_at`. `INDEX(customer_id, status, ends_at)`, `INDEX(status, ends_at)`.
 - **`subscription_payment_transactions`:** `id`, `transaction_number` (`VARCHAR(50) UNIQUE`), `customer_id` (`FK -> users.id`), `subscription_id` (`FK -> customer_subscriptions.id`), `plan_id` (`FK -> subscription_plans.id`), `gateway` (`ENUM('razorpay','manual_admin','other')`), `gateway_order_id` (`VARCHAR(120) NULL`), `gateway_payment_id` (`VARCHAR(120) NULL`), `amount` (`DECIMAL(10,2)`), `currency` (`CHAR(3) DEFAULT 'INR'`), `status` (`ENUM('pending','success','failed','refunded')`), `paid_at` (`TIMESTAMP NULL`), `verified_by` (`FK -> users.id NULL`), `meta` (`JSON NULL`), `created_at`, `updated_at`. `INDEX(customer_id, status)`, `INDEX(subscription_id)`.
+
+### Module 32: Payments & Finance (`IMPLEMENTED` – Phase 2.8)
+- **`payments`:** `payment_number` (`UNIQUE`), `booking_id` (`FK`), `customer_id` (`FK`), `mistri_id` (`FK NULL`), `payment_method` (`cash_on_service`, `online_gateway`), `status`, `amount`, `refunded_amount`, `currency`, `gateway_key`, `reference_number`, `confirmed_by`, `paid_at`, `notes`.
+- **`payment_transactions`:** Append-only ledger (`transaction_number` `UNIQUE`, `payment_id`, `actor_id`, `type`, `status`, `amount`, `reference`, `remarks`, `created_at`).
+- **`commission_rules`:** `category_id` (`FK NULL`), `service_id` (`FK NULL`), `commission_type` (`percentage`/`fixed`), `commission_value`, `is_active`, `effective_from`, `created_by`, `softDeletes`.
+- **`mistri_earnings`:** Immutable per-booking snapshot (`booking_id` `UNIQUE`, `payment_id`, `mistri_id`, `commission_rule_id`, `gross_amount`, `commission_type_snapshot`, `commission_rate_snapshot`, `commission_amount`, `net_amount`, `status`, `payout_id`, `calculated_at`).
+- **`mistri_payouts` & `payout_transactions`:** `payout_number` (`UNIQUE`), `mistri_id`, `amount`, `status` (`requested`, `approved`, `rejected`, `processed`), `payout_method`, `payout_account_masked` (masked only), `manual_reference`, `rejection_reason`, `reviewed_by/at`, `processed_by/at`.
+- **`refunds`:** `refund_number` (`UNIQUE`), `payment_id`, `booking_id`, `requested_by`, `amount`, `reason`, `status` (`requested`, `approved`, `rejected`, `processed`), `manual_reference`, `rejection_reason`, `reviewed_by/at`, `processed_by/at`.
+- **`system_settings`:** `group`, `key`, `value`, `is_public`, `UNIQUE(group, key)`.
+
+### Module 33: Multi-Payment Gateway & Webhook Infrastructure (`IMPLEMENTED` – Phase 2.8.1)
+- **`payments` (extended):** `gateway_order_id`, `gateway_payment_id`, `gateway_session_id`, `gateway_environment`, `gateway_status`, `checkout_url` (`INDEX(gateway_order_id)`).
+- **`integration_setting_histories`:** `integration_setting_id` (`FK`), `provider_key`, `version`, `environment`, `is_enabled`, `is_active`, `public_config` (`JSON`), `encrypted_credentials` (`TEXT`, Laravel `Crypt`, hidden), `connection_test_status`, `connection_test_message`, `action`, `updated_by`, `created_at`.
+- **`payment_webhook_logs`:** `provider_key`, `event_id`, `event_type`, `gateway_order_id`, `payment_id` (`FK NULL`), `signature_valid`, `processing_status`, `error_message`, `processed_at`, `created_at`, `UNIQUE(provider_key, event_id)`.

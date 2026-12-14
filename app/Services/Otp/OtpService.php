@@ -13,6 +13,7 @@ use App\Services\Auth\AuthAuditService;
 use App\Services\Otp\Contracts\OtpProviderInterface;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\Schema;
 use Throwable;
 
 class OtpService
@@ -46,10 +47,11 @@ class OtpService
     ): OtpVerification {
         $normalized = $this->normalizeIdentifier($identifier, $channel);
         $authMethod = $this->authMethodFor($channel);
-        $expirySeconds = (int) config('otp.expiry_seconds', 300);
-        $cooldownSeconds = (int) config('otp.resend_cooldown_seconds', 60);
-        $maxAttempts = (int) config('otp.max_attempts', 5);
-        $plainOtp = $this->generateCode();
+        $otpSettings = $this->resolveOtpSettings();
+        $expirySeconds = $otpSettings['expiry_seconds'];
+        $cooldownSeconds = $otpSettings['resend_cooldown_seconds'];
+        $maxAttempts = $otpSettings['max_attempts'];
+        $plainOtp = $this->generateCode($otpSettings['otp_length']);
 
         DB::beginTransaction();
 
@@ -362,5 +364,30 @@ class OtpService
             OtpChannel::Sms => 'sms_otp',
             OtpChannel::Email => 'email_otp',
         };
+    }
+
+    /**
+     * @return array{otp_length: int, expiry_seconds: int, resend_cooldown_seconds: int, max_attempts: int}
+     */
+    private function resolveOtpSettings(): array
+    {
+        $rows = Schema::hasTable('system_settings')
+            ? DB::table('system_settings')->where('group', 'auth_otp')->pluck('value', 'key')->all()
+            : [];
+
+        return [
+            'otp_length' => isset($rows['otp_length']) && is_numeric($rows['otp_length'])
+                ? max(4, min(8, (int) $rows['otp_length']))
+                : (int) config('otp.length', 6),
+            'expiry_seconds' => isset($rows['expiry_seconds']) && is_numeric($rows['expiry_seconds'])
+                ? max(60, (int) $rows['expiry_seconds'])
+                : (int) config('otp.expiry_seconds', 300),
+            'resend_cooldown_seconds' => isset($rows['resend_cooldown_seconds']) && is_numeric($rows['resend_cooldown_seconds'])
+                ? max(15, (int) $rows['resend_cooldown_seconds'])
+                : (int) config('otp.resend_cooldown_seconds', 60),
+            'max_attempts' => isset($rows['max_attempts']) && is_numeric($rows['max_attempts'])
+                ? max(1, (int) $rows['max_attempts'])
+                : (int) config('otp.max_attempts', 5),
+        ];
     }
 }

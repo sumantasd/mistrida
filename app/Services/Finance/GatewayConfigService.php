@@ -1,0 +1,591 @@
+<?php
+
+namespace App\Services\Finance;
+
+use App\Contracts\PaymentGatewayInterface;
+use App\Models\IntegrationSetting;
+use App\Models\IntegrationSettingHistory;
+use App\Models\Payment;
+use App\Models\SystemSetting;
+use App\Models\User;
+use App\Services\Admin\ActivityLogger;
+use App\Services\Finance\Gateways\CashfreeGateway;
+use App\Services\Finance\Gateways\PhonePeGateway;
+use App\Services\Finance\Gateways\RazorpayGateway;
+use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\ValidationException;
+
+class GatewayConfigService
+{
+    public const PROVIDERS = ['phonepe', 'cashfree', 'razorpay'];
+    public const PUBLIC_CACHE_KEY = 'finance:public_payment_config';
+
+    public function __construct(
+        protected ActivityLogger $activityLogger,
+        protected PhonePeGateway $phonePeGateway,
+        protected CashfreeGateway $cashfreeGateway,
+        protected RazorpayGateway $razorpayGateway,
+    ) {}
+
+    public function adapter(string $providerKey): PaymentGatewayInterface
+    {
+        return match ($providerKey) {
+            'phonepe' => $this->phonePeGateway,
+            'cashfree' => $this->cashfreeGateway,
+            'razorpay' => $this->razorpayGateway,
+            default => throw ValidationException::withMessages([
+                'provider_key' => "Unsupported payment gateway provider: {$providerKey}.",
+            ]),
+        };
+    }
+
+    /**
+     * Return safe, masked provider summaries for Admin UI & API.
+     *
+     * @return array<int, array<string, mixed>>
+     */
+    public function listProvidersPublic(): array
+    {
+        $settings = IntegrationSetting::query()
+            ->where('category', 'payment')
+            ->whereIn('provider_key', self::PROVIDERS)
+            ->get()
+            ->keyBy('provider_key');
+
+        $result = [];
+        foreach (self::PROVIDERS as $key) {
+            $setting = $settings->get($key);
+            $result[] = $this->formatPublicProvider($key, $setting);
+        }
+
+        return $result;
+    }
+
+    /**
+     * Return safe public payment configuration for Website & Flutter apps.
+     *
+     * @return array<string, mixed>
+     */
+    public function getPublicPaymentConfig(): array
+    {
+        return Cache::remember(self::PUBLIC_CACHE_KEY, now()->addMinutes(5), function (): array {
+            $active = IntegrationSetting::query()
+                ->where('category', 'payment')
+                ->where('is_enabled', true)
+                ->first();
+
+            $financeRows = SystemSetting::query()
+                ->where('group', 'finance')
+                ->pluck('value', 'key')
+                ->all();
+
+            $cashEnabled = isset($financeRows['cash_on_service_enabled'])
+                ? filter_var($financeRows['cash_on_service_enabled'], FILTER_VALIDATE_BOOLEAN)
+                : true;
+
+            $onlineEnabled = $active !== null;
+            $methods = [];
+            if ($cashEnabled) {
+                $methods[] = 'cash_on_service';
+            }
+            if ($onlineEnabled) {
+                $methods[] = 'online_gateway';
+            }
+
+            return [
+                'currency' => (string) ($financeRows['currency'] ?? 'INR'),
+                'cash_on_service_enabled' => $cashEnabled,
+                'online_payment_enabled' => $onlineEnabled,
+                'active_online_gateway' => $active?->provider_key,
+                'active_environment' => $active ? ($active->public_config['environment'] ?? 'sandbox') : null,
+                'available_methods' => $methods,
+            ];
+        });
+    }
+
+    /**
+     * Update provider credentials and public configuration safely.
+     *
+     * @param  array<string, mixed>  $data
+     * @return array<string, mixed>
+     */
+    public function updateProviderConfig(string $providerKey, array $data, User $actor): array
+    {
+        $adapter = $this->adapter($providerKey);
+        $environment = in_array(($data['environment'] ?? 'sandbox'), ['sandbox', 'production'], true)
+            ? (string) $data['environment']
+            : 'sandbox';
+
+        return DB::transaction(function () use ($providerKey, $adapter, $environment, $data, $actor): array {
+            $setting = IntegrationSetting::query()
+                ->where('category', 'payment')
+                ->where('provider_key', $providerKey)
+                ->lockForUpdate()
+                ->first();
+
+            if (! $setting) {
+                $setting = new IntegrationSetting([
+                    'category' => 'payment',
+                    'provider_key' => $providerKey,
+                    'is_enabled' => false,
+                    'is_default' => $providerKey === 'phonepe',
+                ]);
+            }
+
+            $public = is_array($setting->public_config) ? $setting->public_config : [];
+            $creds = is_array($setting->encrypted_credentials) ? $setting->encrypted_credentials : [];
+
+            foreach ([
+                'merchant_id', 'client_id', 'client_secret', 'client_version',
+                'app_id', 'key_id', 'key_secret', 'webhook_secret',
+                'webhook_username', 'webhook_password', 'api_version',
+            ] as $field) {
+                if (isset($data[$field]) && trim((string) $data[$field]) !== '') {
+                    $creds[$field] = trim((string) $data[$field]);
+                }
+            }
+
+            if (array_key_exists('callback_url', $data)) {
+                $public['callback_url'] = trim((string) $data['callback_url']) ?: null;
+            }
+
+            $oldEnv = (string) ($public['environment'] ?? 'sandbox');
+            $nextVersion = ((int) ($public['version'] ?? 0)) + 1;
+            $public['environment'] = $environment;
+            $public['version'] = $nextVersion;
+
+            if ($oldEnv !== $environment) {
+                // Reset last test status when switching environments so production requires a fresh test.
+                $public['last_test_status'] = null;
+                $public['last_test_message'] = null;
+                $public['last_test_environment'] = null;
+                $public['last_tested_at'] = null;
+            }
+
+            $setting->fill([
+                'public_config' => $public,
+                'encrypted_credentials' => $creds,
+                'updated_by' => $actor->id,
+            ]);
+            $setting->save();
+
+            $this->recordHistory($setting, 'updated', $actor);
+            $this->forgetCache();
+
+            $this->activityLogger->log(
+                action: 'gateway.configuration_updated',
+                summary: "Updated {$adapter->label()} gateway configuration ({$environment}, v{$nextVersion})",
+                actor: $actor,
+                subject: $setting,
+                oldValues: ['provider_code' => $providerKey],
+                newValues: ['provider_code' => $providerKey, 'status' => $environment]
+            );
+
+            return $this->formatPublicProvider($providerKey, $setting->fresh());
+        });
+    }
+
+    /**
+     * Test provider credentials without initiating a real payment.
+     *
+     * @return array<string, mixed>
+     */
+    public function testProviderConnection(string $providerKey, User $actor): array
+    {
+        $adapter = $this->adapter($providerKey);
+
+        return DB::transaction(function () use ($providerKey, $adapter, $actor): array {
+            $setting = IntegrationSetting::query()
+                ->where('category', 'payment')
+                ->where('provider_key', $providerKey)
+                ->lockForUpdate()
+                ->firstOrFail();
+
+            $public = is_array($setting->public_config) ? $setting->public_config : [];
+            $environment = (string) ($public['environment'] ?? 'sandbox');
+            $creds = is_array($setting->encrypted_credentials) ? $setting->encrypted_credentials : [];
+
+            $result = $adapter->testConnection($creds, $environment);
+
+            $public['last_test_status'] = $result['status'];
+            $public['last_test_message'] = $result['message'];
+            $public['last_test_environment'] = $environment;
+            $public['last_tested_at'] = now()->toIso8601String();
+
+            $setting->update([
+                'public_config' => $public,
+                'updated_by' => $actor->id,
+            ]);
+
+            $this->recordHistory($setting, 'tested', $actor);
+            $this->forgetCache();
+
+            $this->activityLogger->log(
+                action: 'gateway.connection_tested',
+                summary: "Tested {$adapter->label()} ({$environment}) connection: {$result['status']}",
+                actor: $actor,
+                subject: $setting,
+                newValues: ['provider_code' => $providerKey, 'status' => $result['status']]
+            );
+
+            return [
+                'result' => $result,
+                'provider' => $this->formatPublicProvider($providerKey, $setting->fresh()),
+            ];
+        });
+    }
+
+    /**
+     * Activate a single online payment gateway, deactivating all others atomically.
+     *
+     * @return array<string, mixed>
+     */
+    public function activateProvider(string $providerKey, User $actor): array
+    {
+        $adapter = $this->adapter($providerKey);
+
+        return DB::transaction(function () use ($providerKey, $adapter, $actor): array {
+            $all = IntegrationSetting::query()
+                ->where('category', 'payment')
+                ->whereIn('provider_key', self::PROVIDERS)
+                ->lockForUpdate()
+                ->get()
+                ->keyBy('provider_key');
+
+            $target = $all->get($providerKey);
+            if (! $target) {
+                throw ValidationException::withMessages([
+                    'provider_key' => "{$adapter->label()} configuration has not been initialized.",
+                ]);
+            }
+
+            $public = is_array($target->public_config) ? $target->public_config : [];
+            $environment = (string) ($public['environment'] ?? 'sandbox');
+            $creds = is_array($target->encrypted_credentials) ? $target->encrypted_credentials : [];
+
+            $errors = $adapter->validateCredentials($creds, $environment);
+            if ($errors !== []) {
+                throw ValidationException::withMessages($errors);
+            }
+
+            if ($environment === 'production') {
+                $testPassed = ($public['last_test_status'] ?? null) === 'passed'
+                    && ($public['last_test_environment'] ?? null) === 'production';
+
+                if (! $testPassed) {
+                    throw ValidationException::withMessages([
+                        'provider_key' => 'Production activation requires a passed Connection Test in production mode first.',
+                    ]);
+                }
+            }
+
+            foreach ($all as $key => $row) {
+                if ($key !== $providerKey && ($row->is_enabled || $row->is_default)) {
+                    $row->update([
+                        'is_enabled' => false,
+                        'is_default' => false,
+                        'updated_by' => $actor->id,
+                    ]);
+                    $this->recordHistory($row, 'deactivated', $actor);
+                }
+            }
+
+            $public['version'] = ((int) ($public['version'] ?? 0)) + 1;
+            $target->update([
+                'is_enabled' => true,
+                'is_default' => true,
+                'public_config' => $public,
+                'updated_by' => $actor->id,
+            ]);
+
+            SystemSetting::query()->updateOrCreate(
+                ['group' => 'finance', 'key' => 'online_gateway_enabled'],
+                ['value' => '1', 'is_public' => true]
+            );
+
+            $this->recordHistory($target, 'activated', $actor);
+            $this->forgetCache();
+
+            $this->activityLogger->log(
+                action: 'gateway.activated',
+                summary: "Activated {$adapter->label()} ({$environment}) as the active online payment gateway",
+                actor: $actor,
+                subject: $target,
+                newValues: ['provider_code' => $providerKey, 'is_enabled' => true]
+            );
+
+            return $this->formatPublicProvider($providerKey, $target->fresh());
+        });
+    }
+
+    /**
+     * Deactivate an online gateway without deleting its stored credentials.
+     *
+     * @return array<string, mixed>
+     */
+    public function deactivateProvider(string $providerKey, User $actor): array
+    {
+        $adapter = $this->adapter($providerKey);
+
+        return DB::transaction(function () use ($providerKey, $adapter, $actor): array {
+            $target = IntegrationSetting::query()
+                ->where('category', 'payment')
+                ->where('provider_key', $providerKey)
+                ->lockForUpdate()
+                ->firstOrFail();
+
+            $target->update([
+                'is_enabled' => false,
+                'updated_by' => $actor->id,
+            ]);
+
+            $anyEnabled = IntegrationSetting::query()
+                ->where('category', 'payment')
+                ->where('is_enabled', true)
+                ->exists();
+
+            if (! $anyEnabled) {
+                SystemSetting::query()->updateOrCreate(
+                    ['group' => 'finance', 'key' => 'online_gateway_enabled'],
+                    ['value' => '0', 'is_public' => true]
+                );
+            }
+
+            $this->recordHistory($target, 'deactivated', $actor);
+            $this->forgetCache();
+
+            $this->activityLogger->log(
+                action: 'gateway.deactivated',
+                summary: "Deactivated {$adapter->label()} payment gateway",
+                actor: $actor,
+                subject: $target,
+                newValues: ['provider_code' => $providerKey, 'is_enabled' => false]
+            );
+
+            return $this->formatPublicProvider($providerKey, $target->fresh());
+        });
+    }
+
+    /**
+     * Restore a previous configuration snapshot for a provider.
+     *
+     * @return array<string, mixed>
+     */
+    public function rollbackToHistory(int $historyId, User $actor): array
+    {
+        return DB::transaction(function () use ($historyId, $actor): array {
+            $history = IntegrationSettingHistory::query()->findOrFail($historyId);
+            $adapter = $this->adapter($history->provider_key);
+
+            $setting = IntegrationSetting::query()
+                ->whereKey($history->integration_setting_id)
+                ->lockForUpdate()
+                ->firstOrFail();
+
+            $public = is_array($history->public_config) ? $history->public_config : [];
+            $currentVersion = (int) ($setting->public_config['version'] ?? 1);
+            $public['version'] = $currentVersion + 1;
+            $public['environment'] = $history->environment;
+
+            $setting->update([
+                'public_config' => $public,
+                'encrypted_credentials' => $history->encrypted_credentials,
+                'updated_by' => $actor->id,
+            ]);
+
+            $this->recordHistory($setting, 'rolled_back', $actor);
+            $this->forgetCache();
+
+            $this->activityLogger->log(
+                action: 'gateway.rolled_back',
+                summary: "Rolled back {$adapter->label()} configuration to snapshot v{$history->version}",
+                actor: $actor,
+                subject: $setting,
+                newValues: ['provider_code' => $history->provider_key, 'status' => "v{$public['version']}"]
+            );
+
+            return $this->formatPublicProvider($history->provider_key, $setting->fresh());
+        });
+    }
+
+    /**
+     * Resolve the single currently active online gateway and validate it.
+     *
+     * @return array{
+     *   provider_key: string,
+     *   environment: string,
+     *   setting: IntegrationSetting,
+     *   adapter: PaymentGatewayInterface,
+     *   credentials: array<string, mixed>
+     * }
+     */
+    public function resolveActiveGateway(): array
+    {
+        $setting = IntegrationSetting::query()
+            ->where('category', 'payment')
+            ->where('is_enabled', true)
+            ->first();
+
+        if (! $setting) {
+            throw ValidationException::withMessages([
+                'payment_method' => 'No active online payment gateway is configured. Please use Cash on Service or activate a gateway.',
+            ]);
+        }
+
+        return $this->resolveSetting($setting);
+    }
+
+    /**
+     * Resolve the specific provider for an existing payment (retaining its original gateway).
+     *
+     * @return array{
+     *   provider_key: string,
+     *   environment: string,
+     *   setting: IntegrationSetting,
+     *   adapter: PaymentGatewayInterface,
+     *   credentials: array<string, mixed>
+     * }
+     */
+    public function resolveProviderForPayment(Payment $payment): array
+    {
+        $providerKey = $payment->gateway_key ?: 'phonepe';
+
+        return $this->resolveProviderByKey($providerKey);
+    }
+
+    /**
+     * @return array{
+     *   provider_key: string,
+     *   environment: string,
+     *   setting: IntegrationSetting,
+     *   adapter: PaymentGatewayInterface,
+     *   credentials: array<string, mixed>
+     * }
+     */
+    public function resolveProviderByKey(string $providerKey): array
+    {
+        $setting = IntegrationSetting::query()
+            ->where('category', 'payment')
+            ->where('provider_key', $providerKey)
+            ->first();
+
+        if (! $setting) {
+            throw ValidationException::withMessages([
+                'provider_key' => "Payment gateway '{$providerKey}' is not configured.",
+            ]);
+        }
+
+        return $this->resolveSetting($setting);
+    }
+
+    /**
+     * @return array{
+     *   provider_key: string,
+     *   environment: string,
+     *   setting: IntegrationSetting,
+     *   adapter: PaymentGatewayInterface,
+     *   credentials: array<string, mixed>
+     * }
+     */
+    protected function resolveSetting(IntegrationSetting $setting): array
+    {
+        $adapter = $this->adapter($setting->provider_key);
+        $public = is_array($setting->public_config) ? $setting->public_config : [];
+        $environment = (string) ($public['environment'] ?? 'sandbox');
+        $creds = is_array($setting->encrypted_credentials) ? $setting->encrypted_credentials : [];
+
+        $errors = $adapter->validateCredentials($creds, $environment);
+        if ($errors !== []) {
+            throw ValidationException::withMessages([
+                'payment_method' => "{$adapter->label()} configuration is incomplete or invalid: ".reset($errors),
+            ]);
+        }
+
+        return [
+            'provider_key' => $setting->provider_key,
+            'environment' => $environment,
+            'setting' => $setting,
+            'adapter' => $adapter,
+            'credentials' => $creds,
+        ];
+    }
+
+    protected function recordHistory(IntegrationSetting $setting, string $action, User $actor): void
+    {
+        $public = is_array($setting->public_config) ? $setting->public_config : [];
+
+        IntegrationSettingHistory::query()->create([
+            'integration_setting_id' => $setting->id,
+            'provider_key' => $setting->provider_key,
+            'version' => (int) ($public['version'] ?? 1),
+            'environment' => (string) ($public['environment'] ?? 'sandbox'),
+            'is_enabled' => (bool) $setting->is_enabled,
+            'is_active' => (bool) $setting->is_enabled,
+            'public_config' => $public,
+            'encrypted_credentials' => $setting->encrypted_credentials,
+            'connection_test_status' => $public['last_test_status'] ?? null,
+            'connection_test_message' => $public['last_test_message'] ?? null,
+            'action' => $action,
+            'updated_by' => $actor->id,
+            'created_at' => now(),
+        ]);
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    protected function formatPublicProvider(string $providerKey, ?IntegrationSetting $setting): array
+    {
+        $adapter = $this->adapter($providerKey);
+        $public = is_array($setting?->public_config) ? $setting->public_config : [];
+        $creds = is_array($setting?->encrypted_credentials) ? $setting->encrypted_credentials : [];
+        $environment = (string) ($public['environment'] ?? 'sandbox');
+        $validationErrors = $adapter->validateCredentials($creds, $environment);
+
+        $masked = [];
+        foreach ($creds as $k => $v) {
+            $masked[$k] = $this->maskSecret((string) $v);
+        }
+
+        return [
+            'provider_key' => $providerKey,
+            'label' => $adapter->label(),
+            'is_enabled' => (bool) ($setting?->is_enabled ?? false),
+            'is_active' => (bool) ($setting?->is_enabled ?? false),
+            'is_default' => (bool) ($setting?->is_default ?? false),
+            'environment' => $environment,
+            'version' => (int) ($public['version'] ?? 1),
+            'callback_url' => $public['callback_url'] ?? null,
+            'webhook_url' => url("/api/v1/webhooks/{$providerKey}"),
+            'has_credentials' => $validationErrors === [],
+            'credential_errors' => $validationErrors,
+            'masked_fields' => $masked,
+            'last_test_status' => $public['last_test_status'] ?? null,
+            'last_test_message' => $public['last_test_message'] ?? null,
+            'last_test_environment' => $public['last_test_environment'] ?? null,
+            'last_tested_at' => $public['last_tested_at'] ?? null,
+            'updated_at' => $setting?->updated_at?->toIso8601String(),
+        ];
+    }
+
+    protected function maskSecret(string $value): string
+    {
+        $trimmed = trim($value);
+        if ($trimmed === '') {
+            return '';
+        }
+
+        $len = mb_strlen($trimmed);
+        if ($len <= 4) {
+            return str_repeat('*', $len);
+        }
+
+        return str_repeat('*', max(4, $len - 4)).mb_substr($trimmed, -4);
+    }
+
+    protected function forgetCache(): void
+    {
+        Cache::forget(self::PUBLIC_CACHE_KEY);
+    }
+}

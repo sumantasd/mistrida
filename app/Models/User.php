@@ -4,6 +4,7 @@ namespace App\Models;
 
 use App\Enums\UserStatus;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
+use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\Relations\HasOne;
 use Illuminate\Database\Eloquent\SoftDeletes;
@@ -34,6 +35,8 @@ class User extends Authenticatable
         'password',
         'status',
         'avatar_path',
+        'preferred_city_id',
+        'preferred_location_label',
         'last_login_at',
     ];
 
@@ -63,6 +66,11 @@ class User extends Authenticatable
         ];
     }
 
+    public function preferredCity(): BelongsTo
+    {
+        return $this->belongsTo(City::class, 'preferred_city_id');
+    }
+
     public function customerProfile(): HasOne
     {
         return $this->hasOne(CustomerProfile::class);
@@ -71,6 +79,16 @@ class User extends Authenticatable
     public function mistriProfile(): HasOne
     {
         return $this->hasOne(MistriProfile::class);
+    }
+
+    public function customerBookings(): HasMany
+    {
+        return $this->hasMany(Booking::class, 'customer_id');
+    }
+
+    public function mistriBookings(): HasMany
+    {
+        return $this->hasMany(Booking::class, 'mistri_id');
     }
 
     public function devices(): HasMany

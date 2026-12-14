@@ -33,7 +33,7 @@ class AuthService
      * Register a new Customer atomically with server-side OTP consumption.
      *
      * @param  array<string, mixed>  $attributes
-     * @return array{user: User, token: string, profile: CustomerProfile}
+     * @return array{user: User, token: ?string, profile: CustomerProfile}
      */
     public function registerCustomer(
         string $phone,
@@ -43,6 +43,7 @@ class AuthService
         string $deviceName = 'flutter-android',
         ?string $ipAddress = null,
         ?string $userAgent = null,
+        bool $issueToken = true,
     ): array {
         if (User::withTrashed()->where('phone', $phone)->exists()) {
             throw new ConflictHttpException('An account with this phone number already exists.');
@@ -53,13 +54,14 @@ class AuthService
             code: $otp,
             channel: $channel,
             purpose: OtpPurpose::Register,
-            onVerified: function () use ($phone, $channel, $attributes, $deviceName, $ipAddress, $userAgent) {
+            onVerified: function () use ($phone, $channel, $attributes, $deviceName, $ipAddress, $userAgent, $issueToken) {
                 if (User::withTrashed()->where('phone', $phone)->lockForUpdate()->exists()) {
                     throw new ConflictHttpException('An account with this phone number already exists.');
                 }
 
                 $user = User::create([
                     'name' => $attributes['name'],
+                    'email' => $attributes['email'] ?? null,
                     'phone' => $phone,
                     'phone_verified_at' => now(),
                     'status' => UserStatus::Active,
@@ -75,7 +77,9 @@ class AuthService
                     'dob' => $attributes['dob'] ?? null,
                 ]);
 
-                $token = $user->createToken($deviceName, ['customer'])->plainTextToken;
+                $token = $issueToken
+                    ? $user->createToken($deviceName, ['customer'])->plainTextToken
+                    : null;
 
                 $this->audit->record(
                     event: 'customer_registered',

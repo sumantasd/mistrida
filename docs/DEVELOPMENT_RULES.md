@@ -46,3 +46,9 @@
 
 12. **Keep Code Modular, Maintainable, and Secure**
     - Separate controllers from business logic (`app/Services/`), validate all inputs via `FormRequest`, authorize via Policies & Spatie permissions, and return consistent API Resources.
+11. **Maintenance & Backup Safety:**
+    - Module-managed backups live on the private `local` disk (`storage/app/private/backups/{db,files}`) and are never exposed via public URLs.
+    - File backups archive `storage/app/public` only and explicitly exclude `.env`, `vendor`, `node_modules`, cache/tmp, and private KYC/ticket/booking attachments.
+    - Every backup computes and verifies a SHA-256 checksum; the latest successful backup of each type and locked backups cannot be deleted.
+    - Database restore requires `backups.restore` (Super Admin), exact typed confirmation (`RESTORE DATABASE <backup_number>`), checksum verification, and an automatic `pre_restore` backup before staging manual CLI restoration.
+    - Production scheduling requires an active OS cron / Task Scheduler running `php artisan schedule:run` every minute.
