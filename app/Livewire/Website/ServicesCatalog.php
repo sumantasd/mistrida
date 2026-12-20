@@ -4,7 +4,9 @@ namespace App\Livewire\Website;
 
 use App\Models\ServiceCategory;
 use App\Services\Admin\ServiceCatalogService;
+use App\Services\Location\CustomerLocationContext;
 use Illuminate\Contracts\View\View;
+use Illuminate\Pagination\LengthAwarePaginator;
 use Livewire\Attributes\Url;
 use Livewire\Component;
 use Livewire\WithPagination;
@@ -52,8 +54,9 @@ class ServicesCatalog extends Component
         $this->resetPage();
     }
 
-    public function render(ServiceCatalogService $catalog): View
+    public function render(ServiceCatalogService $catalog, CustomerLocationContext $location): View
     {
+        $locationContext = $location->resolveFromRequest(request());
         $catId = null;
         if ($this->categoryId !== '') {
             $catId = is_numeric($this->categoryId)
@@ -68,15 +71,24 @@ class ServicesCatalog extends Component
                 : ServiceCategory::query()->where('slug', $this->subcategoryId)->value('id');
         }
 
-        $categories = $catalog->publicActiveCategories();
+        $eligibleCategories = $locationContext['in_coverage']
+            ? $catalog->eligibleHomepageCategories(
+                cityFilter: $locationContext['city_name'],
+                serviceAreaId: $locationContext['service_area_id'],
+                cityId: $locationContext['city_id'],
+                enforceLocation: true,
+            )
+            : collect();
+
+        $categories = $eligibleCategories;
 
         if ($this->moreOnly) {
-            $firstSevenIds = $catalog->eligibleHomepageCategories()
+            $firstSevenIds = $eligibleCategories
                 ->take(7)
                 ->pluck('id')
                 ->all();
 
-            $categories = $catalog->eligibleHomepageCategories()
+            $categories = $eligibleCategories
                 ->reject(fn (ServiceCategory $cat) => in_array($cat->id, $firstSevenIds, true))
                 ->values();
 
@@ -86,9 +98,19 @@ class ServicesCatalog extends Component
             }
         }
 
+        $eligibleCatIds = $eligibleCategories->pluck('id');
+        if (! $locationContext['in_coverage'] || $eligibleCatIds->isEmpty()) {
+            $services = new LengthAwarePaginator([], 0, 12);
+        } elseif ($catId !== null && ! $eligibleCatIds->contains($catId)) {
+            $services = new LengthAwarePaginator([], 0, 12);
+        } else {
+            $services = $catalog->publicActiveServices($catId, $this->search, 12, $subId);
+        }
+
         return view('livewire.website.services-catalog', [
             'categories' => $categories,
-            'services' => $catalog->publicActiveServices($catId, $this->search, 12, $subId),
+            'services' => $services,
+            'locationContext' => $locationContext,
         ]);
     }
 }

@@ -42,7 +42,10 @@
 {{-- ========================================================= --}}
 @php
     $mobileFirstName = auth()->check() ? explode(' ', trim((string) auth()->user()->name))[0] : null;
-    $mobileAvatarUrl = \App\Support\MistriAvatar::url(auth()->user()?->gender ?? 'neutral');
+    $mobileAvatarUrl = \App\Support\CustomerAvatar::urlOrFallback(
+        auth()->user(),
+        \App\Support\MistriAvatar::url(auth()->user()?->gender ?? 'neutral')
+    );
     $mobileCityQuery = request()->filled('city') ? ['city' => request()->string('city')->toString()] : [];
     $mobilePopularCategories = $categories->take(7);
     $mobileFeaturedServices = $services->take(6);

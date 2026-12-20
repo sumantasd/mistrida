@@ -4,6 +4,7 @@ namespace App\Services\Admin;
 
 use App\Enums\BookingStatus;
 use App\Models\Booking;
+use App\Models\BookingOtp;
 use App\Models\MistriProfile;
 use App\Models\Review;
 use App\Models\ReviewModerationLog;
@@ -85,15 +86,45 @@ class ReviewManagementService
                 ]);
             }
 
+            $hasCompletionOtp = BookingOtp::query()
+                ->where('booking_id', $lockedBooking->id)
+                ->where('purpose', BookingOtp::PURPOSE_COMPLETE_JOB)
+                ->exists();
+
+            if ($hasCompletionOtp && ! BookingOtp::query()
+                ->where('booking_id', $lockedBooking->id)
+                ->where('purpose', BookingOtp::PURPOSE_COMPLETE_JOB)
+                ->whereNotNull('consumed_at')
+                ->exists()) {
+                throw ValidationException::withMessages([
+                    'booking_id' => 'Customer Completion OTP verification must be completed before submitting a review.',
+                ]);
+            }
+
             if (Review::query()->where('booking_id', $lockedBooking->id)->lockForUpdate()->exists()) {
                 throw ValidationException::withMessages([
                     'booking_id' => 'A review has already been submitted for this booking.',
                 ]);
             }
 
-            $comment = isset($data['comment']) && trim((string) $data['comment']) !== ''
-                ? trim((string) $data['comment'])
-                : null;
+            $rawComment = isset($data['comment']) ? trim((string) $data['comment']) : '';
+            if (! empty($data['require_comment']) && $rawComment === '') {
+                throw ValidationException::withMessages([
+                    'comment' => 'Please write at least 10 characters in your review.',
+                ]);
+            }
+            if ($rawComment !== '' && mb_strlen($rawComment) < 10) {
+                throw ValidationException::withMessages([
+                    'comment' => 'Review must be at least 10 characters.',
+                ]);
+            }
+            if (mb_strlen($rawComment) > 1000) {
+                throw ValidationException::withMessages([
+                    'comment' => 'Review cannot exceed 1000 characters.',
+                ]);
+            }
+
+            $comment = $rawComment !== '' ? $rawComment : null;
 
             $review = Review::query()->create([
                 'booking_id' => $lockedBooking->id,
@@ -103,7 +134,8 @@ class ReviewManagementService
                 'rating' => $rating,
                 'comment' => $comment,
                 'dimensions' => $dimensions ?: null,
-                'status' => 'pending',
+                'status' => 'approved',
+                'moderated_at' => now(),
             ]);
 
             if ($validFiles !== []) {
@@ -123,17 +155,35 @@ class ReviewManagementService
                 'review_id' => $review->id,
                 'actor_id' => $customer->id,
                 'from_status' => null,
-                'to_status' => 'pending',
-                'reason' => 'Submitted by customer',
+                'to_status' => 'approved',
+                'reason' => 'Auto-published upon verified booking completion',
                 'created_at' => now(),
             ]);
 
+            $this->recalculateMistriRating($lockedBooking->mistri_id);
+
             $this->activityLogger->log(
                 action: 'review.submitted',
-                summary: "Customer submitted {$rating}-star review for booking {$lockedBooking->booking_number}",
+                summary: "Customer submitted and published {$rating}-star review for booking {$lockedBooking->booking_number}",
                 actor: $customer,
                 subject: $review,
-                newValues: ['status' => 'pending']
+                newValues: ['status' => 'approved']
+            );
+
+            $this->notifyModeration(
+                $customer->id,
+                'Review Published',
+                "Thank you for rating booking {$lockedBooking->booking_number} ({$rating}/5). Your review is now live.",
+                $customer,
+                "review_submitted:{$review->id}"
+            );
+
+            $this->notifyModeration(
+                $lockedBooking->mistri_id,
+                'New Customer Review',
+                "You received a {$rating}-star verified review for booking {$lockedBooking->booking_number}.",
+                $customer,
+                "review_mistri:{$review->id}"
             );
 
             return $review->load(['booking:id,booking_number', 'service:id,name', 'mistri:id,name', 'images']);
@@ -160,17 +210,17 @@ class ReviewManagementService
     public function moderateReview(Review $review, User $actor, string $action, ?string $reason = null): Review
     {
         $targetStatus = match ($action) {
-            'approve' => 'approved',
-            'reject' => 'rejected',
+            'approve', 'unhide' => 'approved',
+            'reject', 'hide' => 'rejected',
             'flag' => 'flagged',
             'restore' => 'pending',
             default => throw ValidationException::withMessages(['action' => 'Invalid moderation action.']),
         };
 
         $trimmedReason = trim((string) $reason);
-        if (in_array($action, ['reject', 'flag'], true) && $trimmedReason === '') {
+        if (in_array($action, ['reject', 'hide', 'flag'], true) && $trimmedReason === '') {
             throw ValidationException::withMessages([
-                'reason' => 'A reason is required when rejecting or flagging a review.',
+                'reason' => 'A reason is required when hiding, rejecting, or flagging a review.',
             ]);
         }
 
@@ -204,6 +254,7 @@ class ReviewManagementService
 
             if ($targetStatus === 'approved' && $fromStatus !== 'approved') {
                 $this->notifyModeration($locked->mistri_id, 'New Approved Review', "You received a {$locked->rating}-star verified review.", $actor, "review_mod:{$locked->id}:approved:{$modLog->id}");
+                $this->notifyModeration($locked->customer_id, 'Review Approved', 'Thank you! Your service review has been approved and published.', $actor, "review_mod:{$locked->id}:approved_customer:{$modLog->id}");
             } elseif ($targetStatus === 'rejected' && $fromStatus !== 'rejected') {
                 $this->notifyModeration($locked->customer_id, 'Review Moderation Update', "Your review was not approved: {$trimmedReason}", $actor, "review_mod:{$locked->id}:rejected:{$modLog->id}");
             }

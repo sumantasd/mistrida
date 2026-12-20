@@ -154,20 +154,136 @@
                     </div>
 
                     <div class="rounded-xl bg-[#F4F7FB] p-3.5 border border-slate-200">
-                        <p class="font-semibold text-[#092D55] mb-2">Assigned Skills</p>
+                        <p class="font-semibold text-[#092D55] mb-2">Skill Verification Claims</p>
                         @if (! $profile || $profile->skills->count() === 0)
                             <p class="text-slate-500">No skills assigned yet.</p>
                         @else
-                            <ul class="space-y-1">
+                            <ul class="space-y-2">
                                 @foreach ($profile->skills as $sk)
-                                    <li class="flex items-center justify-between gap-2">
-                                        <span class="text-slate-800 font-medium">{{ $sk->name }} ({{ ucfirst($sk->pivot->proficiency_level) }})</span>
-                                        <span class="rounded px-1.5 py-0.5 text-[10px] {{ $sk->pivot->is_verified_claim ? 'bg-emerald-50 text-emerald-700' : 'bg-slate-200 text-slate-600' }}">
-                                            {{ $sk->pivot->is_verified_claim ? 'Verified' : 'Unverified Claim' }}
-                                        </span>
+                                    @php
+                                        $skStatus = $sk->pivot->verification_status ?? ($sk->pivot->is_verified_claim ? 'verified' : 'pending');
+                                        $skBadge = match ($skStatus) {
+                                            'verified' => 'bg-emerald-50 text-emerald-700',
+                                            'rejected' => 'bg-rose-50 text-rose-700',
+                                            default => 'bg-amber-50 text-amber-800',
+                                        };
+                                        $skLabel = match ($skStatus) {
+                                            'verified' => 'Verified',
+                                            'rejected' => 'Rejected',
+                                            default => 'Pending Verification',
+                                        };
+                                    @endphp
+                                    <li class="rounded-lg bg-white border border-slate-200 p-2 space-y-1.5">
+                                        <div class="flex items-center justify-between gap-2">
+                                            <span class="text-slate-800 font-medium">{{ $sk->name }} ({{ ucfirst($sk->pivot->proficiency_level) }})</span>
+                                            <span class="rounded px-1.5 py-0.5 text-[10px] font-semibold {{ $skBadge }}">
+                                                {{ $skLabel }}
+                                            </span>
+                                        </div>
+                                        @if ($skStatus === 'rejected' && $sk->pivot->rejection_reason)
+                                            <p class="text-[11px] text-rose-700">Reason: {{ $sk->pivot->rejection_reason }}</p>
+                                        @endif
+                                        @if (auth()->user()->can('mistris.manage'))
+                                            <div class="flex flex-wrap items-center gap-1.5">
+                                                @if ($skStatus !== 'verified')
+                                                    <button type="button" wire:click="verifySkill({{ $sk->id }})" class="rounded bg-emerald-600 px-2 py-0.5 text-[10px] font-semibold text-white cursor-pointer">Verify</button>
+                                                @endif
+                                                <input type="text" wire:model="skillRejectionReasons.{{ $sk->id }}" placeholder="Reject reason" class="flex-1 min-w-[100px] rounded border border-slate-300 px-1.5 py-0.5 text-[10px]" />
+                                                <button type="button" wire:click="rejectSkill({{ $sk->id }})" class="rounded bg-rose-600 px-2 py-0.5 text-[10px] font-semibold text-white cursor-pointer">Reject</button>
+                                            </div>
+                                        @endif
                                     </li>
                                 @endforeach
                             </ul>
+                        @endif
+                    </div>
+
+                    @if ($profile && $profile->changeRequests()->where('status', 'pending')->exists())
+                        <div class="rounded-xl bg-[#FFF4E8] p-3.5 border border-[#FDE4C8] space-y-2">
+                            <p class="font-semibold text-[#092D55]">Pending Change Requests</p>
+                            @foreach ($profile->changeRequests()->where('status', 'pending')->get() as $req)
+                                <div class="rounded-lg bg-white border border-slate-200 p-2.5 text-xs space-y-1.5">
+                                    <div class="flex items-center justify-between">
+                                        <span class="font-bold text-[#092D55]">{{ $req->typeLabel() }}: {{ $req->targetDisplayName() }}</span>
+                                        <span class="rounded-full bg-amber-50 text-amber-800 px-2 py-0.5 text-[10px] font-semibold">Pending</span>
+                                    </div>
+                                    @if ($req->request_type === 'price')
+                                        <p class="text-slate-600">
+                                            Current: <strong>₹{{ number_format((float) ($req->current_payload['price'] ?? 0), 2) }}</strong>
+                                            &rarr; Requested: <strong class="text-[#FF6B00]">₹{{ number_format((float) ($req->requested_payload['price'] ?? 0), 2) }}</strong>
+                                        </p>
+                                    @endif
+                                    <div class="flex flex-wrap items-center gap-1.5">
+                                        <button type="button" wire:click="approveChangeRequest({{ $req->id }})" class="rounded bg-emerald-600 px-2.5 py-1 text-[11px] font-semibold text-white cursor-pointer">Approve</button>
+                                        <input type="text" wire:model="changeRequestRejectReasons.{{ $req->id }}" placeholder="Rejection reason" class="flex-1 min-w-[110px] rounded border border-slate-300 px-2 py-1 text-[11px]" />
+                                        <button type="button" wire:click="rejectChangeRequest({{ $req->id }})" class="rounded bg-rose-600 px-2.5 py-1 text-[11px] font-semibold text-white cursor-pointer">Reject</button>
+                                    </div>
+                                </div>
+                            @endforeach
+                        </div>
+                    @endif
+
+                    <div class="md:col-span-2 rounded-xl bg-[#F4F7FB] p-3.5 border border-slate-200 space-y-3">
+                        <div class="flex flex-wrap items-center justify-between gap-2">
+                            <p class="font-semibold text-[#092D55]">Manage Partner Services</p>
+                            <span class="text-[11px] text-slate-500">Disabling or removing blocks new bookings while keeping existing confirmed bookings intact.</span>
+                        </div>
+                        @if (! $profile || $profile->servicePrices->count() === 0)
+                            <p class="text-slate-500">No individual service pricing records assigned yet.</p>
+                        @else
+                            <div class="space-y-2">
+                                @foreach ($profile->servicePrices as $sp)
+                                    @php
+                                        $spStatus = $sp->effectiveStatus();
+                                        $spBadge = match ($spStatus) {
+                                            'approved' => 'bg-emerald-50 text-emerald-700 border-emerald-200',
+                                            'pending' => 'bg-amber-50 text-amber-800 border-amber-200',
+                                            'disabled' => 'bg-slate-200 text-slate-700 border-slate-300',
+                                            'removed' => 'bg-rose-50 text-rose-700 border-rose-200',
+                                            default => 'bg-slate-100 text-slate-700 border-slate-200',
+                                        };
+                                    @endphp
+                                    <div class="rounded-lg bg-white border border-slate-200 p-3 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+                                        <div class="min-w-0">
+                                            <div class="flex flex-wrap items-center gap-2">
+                                                <span class="font-bold text-slate-900">{{ $sp->service?->name ?? 'Unavailable Service' }}</span>
+                                                <span class="rounded-full border px-2 py-0.5 text-[10px] font-bold uppercase {{ $spBadge }}">
+                                                    {{ ucfirst($spStatus) }}
+                                                </span>
+                                            </div>
+                                            <p class="text-[11px] text-slate-500 mt-0.5">
+                                                Category: {{ $sp->service?->category?->name ?? '—' }}
+                                                &bull;
+                                                Price: ₹{{ number_format((float) $sp->price, 2) }} ({{ ucfirst($sp->pricing_type ?? 'fixed') }})
+                                            </p>
+                                            @if ($sp->status_reason)
+                                                <p class="text-[11px] text-slate-600 mt-0.5">Note: {{ $sp->status_reason }}</p>
+                                            @endif
+                                        </div>
+
+                                        @if (auth()->user()->can('mistris.manage'))
+                                            <div class="flex flex-wrap items-center gap-1.5">
+                                                <input type="text" wire:model="serviceActionReasons.{{ $sp->service_id }}" placeholder="Reason (required for disable/remove)" class="w-48 rounded-lg border border-slate-300 px-2.5 py-1 text-[11px]" />
+                                                @if ($spStatus !== 'approved')
+                                                    <button type="button" wire:click="enableService({{ $sp->service_id }})" class="rounded-lg bg-emerald-600 hover:bg-emerald-700 px-2.5 py-1 text-[11px] font-semibold text-white cursor-pointer">
+                                                        Enable
+                                                    </button>
+                                                @endif
+                                                @if ($spStatus === 'approved' || $spStatus === 'pending')
+                                                    <button type="button" wire:click="disableService({{ $sp->service_id }})" wire:confirm="Disable this service for the Partner? New bookings will be blocked." class="rounded-lg bg-amber-600 hover:bg-amber-700 px-2.5 py-1 text-[11px] font-semibold text-white cursor-pointer">
+                                                        Disable
+                                                    </button>
+                                                @endif
+                                                @if ($spStatus !== 'removed')
+                                                    <button type="button" wire:click="removeService({{ $sp->service_id }})" wire:confirm="Remove this service from the Partner? Global service and historical bookings will remain intact." class="rounded-lg bg-rose-600 hover:bg-rose-700 px-2.5 py-1 text-[11px] font-semibold text-white cursor-pointer">
+                                                        Remove
+                                                    </button>
+                                                @endif
+                                            </div>
+                                        @endif
+                                    </div>
+                                @endforeach
+                            </div>
                         @endif
                     </div>
 

@@ -1,6 +1,8 @@
 {
-    "name": "Mistri Da",
+    "name": "Mistri Da Partner",
     "short_name": "Mistri Da",
+    "start_url": "/partner",
+    "scope": "/",
     "icons": [
         {
             "src": "/android-chrome-192x192.png",
@@ -13,7 +15,7 @@
             "type": "image/png"
         }
     ],
-    "theme_color": "#092D55",
-    "background_color": "#FFFFFF",
+    "theme_color": "#0C2942",
+    "background_color": "#F4F7FA",
     "display": "standalone"
 }

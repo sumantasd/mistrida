@@ -70,6 +70,17 @@ class Phase2SubscriptionsTest extends TestCase
         ]);
         $profile->categories()->attach($cat->id, ['is_active' => true]);
 
+        $city = \App\Models\City::firstOrCreate(['slug' => 'kolkata-sub'], ['name' => 'Kolkata', 'state' => 'West Bengal', 'is_active' => true]);
+        $area = \App\Models\ServiceArea::firstOrCreate(['pincode' => '700091', 'city_id' => $city->id], ['name' => 'Salt Lake', 'is_active' => true]);
+        $profile->serviceAreas()->syncWithoutDetaching([$area->id => ['is_primary' => true]]);
+
+        for ($day = 0; $day <= 6; $day++) {
+            \App\Models\MistriAvailability::firstOrCreate(
+                ['mistri_profile_id' => $profile->id, 'day_of_week' => $day],
+                ['start_time' => '09:00:00', 'end_time' => '21:00:00', 'is_active' => true]
+            );
+        }
+
         return $user;
     }
 
@@ -155,6 +166,7 @@ class Phase2SubscriptionsTest extends TestCase
         $customer1 = $this->makeUser('customer', '10002');
         $customer2 = $this->makeUser('customer', '10003');
         $this->configureActiveRazorpayGateway($admin);
+        app(\App\Services\Finance\GatewayConfigService::class)->setPaymentFeatureFlag('subscription_online_payment_enabled', true, $admin);
 
         $plan = app(SubscriptionService::class)->savePlan([
             'name' => 'Premium Quarterly',
@@ -310,8 +322,9 @@ class Phase2SubscriptionsTest extends TestCase
         $premiumSubId = (int) $manualResp->json('data.id');
 
         // 1) Priority access: Premium customer sees top-rated Mistri first & recommended
+        $areaId = \App\Models\ServiceArea::query()->value('id');
         Sanctum::actingAs($premiumCust, ['customer']);
-        $mistrisResp = $this->getJson("/api/v1/customer/services/{$service->id}/eligible-mistris")
+        $mistrisResp = $this->getJson("/api/v1/customer/services/{$service->id}/eligible-mistris?service_area_id={$areaId}")
             ->assertOk();
         $this->assertSame($topRatedMistri->id, $mistrisResp->json('data.0.id'));
         $this->assertTrue((bool) $mistrisResp->json('data.0.is_premium_recommended'));
@@ -323,8 +336,9 @@ class Phase2SubscriptionsTest extends TestCase
         $freeBooking = $this->postJson('/api/v1/customer/bookings', [
             'service_id' => $service->id,
             'mistri_id' => $topRatedMistri->id,
+            'service_area_id' => $areaId,
             'scheduled_date' => $futureDate,
-            'scheduled_time' => '10:00',
+            'scheduled_time' => '11:00',
             'address_line' => 'Park Street, Kolkata',
             'problem_description' => 'Cooling low',
         ])->assertStatus(201);
@@ -333,8 +347,9 @@ class Phase2SubscriptionsTest extends TestCase
         $premBooking = $this->postJson('/api/v1/customer/bookings', [
             'service_id' => $service->id,
             'mistri_id' => $topRatedMistri->id,
+            'service_area_id' => $areaId,
             'scheduled_date' => $futureDate,
-            'scheduled_time' => '12:00',
+            'scheduled_time' => '13:00',
             'address_line' => 'Ballygunge, Kolkata',
             'problem_description' => 'VIP AC service',
         ])->assertStatus(201);

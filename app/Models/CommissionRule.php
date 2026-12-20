@@ -13,6 +13,7 @@ class CommissionRule extends Model
     protected $fillable = [
         'category_id',
         'service_id',
+        'partner_id',
         'commission_type',
         'commission_value',
         'is_active',
@@ -37,6 +38,11 @@ class CommissionRule extends Model
     public function service(): BelongsTo
     {
         return $this->belongsTo(Service::class);
+    }
+
+    public function partner(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'partner_id');
     }
 
     public function creator(): BelongsTo

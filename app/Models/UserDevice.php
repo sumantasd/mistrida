@@ -16,7 +16,12 @@ class UserDevice extends Model
         'fcm_token_hash',
         'device_name',
         'app_version',
+        'is_active',
         'last_active_at',
+        'last_token_updated_at',
+        'last_notified_at',
+        'revoked_at',
+        'revocation_reason',
     ];
 
     protected $hidden = [
@@ -28,7 +33,11 @@ class UserDevice extends Model
     {
         return [
             'platform' => DevicePlatform::class,
+            'is_active' => 'boolean',
             'last_active_at' => 'datetime',
+            'last_token_updated_at' => 'datetime',
+            'last_notified_at' => 'datetime',
+            'revoked_at' => 'datetime',
         ];
     }
 

@@ -14,6 +14,7 @@ class SubscriptionPlan extends Model
     protected $fillable = [
         'name',
         'slug',
+        'user_type',
         'description',
         'billing_interval',
         'price',
@@ -23,7 +24,12 @@ class SubscriptionPlan extends Model
         'exclusive_offers',
         'special_support',
         'booking_priority',
+        'featured_badge',
+        'premium_badge',
+        'profile_visibility_boost',
+        'search_priority',
         'is_free_default',
+        'is_featured_plan',
         'is_active',
         'display_order',
         'created_by',
@@ -39,10 +45,30 @@ class SubscriptionPlan extends Model
             'exclusive_offers' => 'boolean',
             'special_support' => 'boolean',
             'booking_priority' => 'boolean',
+            'featured_badge' => 'boolean',
+            'premium_badge' => 'boolean',
+            'profile_visibility_boost' => 'boolean',
+            'search_priority' => 'boolean',
             'is_free_default' => 'boolean',
+            'is_featured_plan' => 'boolean',
             'is_active' => 'boolean',
             'display_order' => 'integer',
         ];
+    }
+
+    public function scopeForCustomer($query)
+    {
+        return $query->where('user_type', 'customer');
+    }
+
+    public function scopeForPartner($query)
+    {
+        return $query->where('user_type', 'partner');
+    }
+
+    public function partnerSubscriptions(): HasMany
+    {
+        return $this->hasMany(PartnerSubscription::class, 'plan_id');
     }
 
     public function creator(): BelongsTo

@@ -139,7 +139,8 @@ class FooterRedesignTest extends TestCase
             'is_visible' => true,
         ]);
 
-        $response = $this->get('/');
+        $response = $this->withSession(['website_location' => ['source' => 'manual', 'city' => 'Kolkata', 'city_name' => 'Kolkata', 'label' => 'Kolkata', 'in_coverage' => true]])
+            ->get('/');
 
         $response->assertOk();
         $response->assertSee('id="site-footer"', false);
@@ -186,7 +187,8 @@ class FooterRedesignTest extends TestCase
             'content_html' => '<p>Draft refund</p>',
         ]);
 
-        $response = $this->get('/');
+        $response = $this->withSession(['website_location' => ['source' => 'manual', 'city' => 'Kolkata', 'city_name' => 'Kolkata', 'label' => 'Kolkata', 'in_coverage' => true]])
+            ->get('/');
 
         $response->assertOk();
         $response->assertSee('Legal &amp; Policies', false);
@@ -204,7 +206,8 @@ class FooterRedesignTest extends TestCase
             'content_html' => '<p>Draft</p>',
         ]);
 
-        $response = $this->get('/');
+        $response = $this->withSession(['website_location' => ['source' => 'manual', 'city' => 'Kolkata', 'city_name' => 'Kolkata', 'label' => 'Kolkata', 'in_coverage' => true]])
+            ->get('/');
 
         $response->assertOk();
         $response->assertSee('Legal &amp; Policies', false);
@@ -245,7 +248,8 @@ class FooterRedesignTest extends TestCase
             'linkedin_url' => '',
         ], $admin);
 
-        $response = $this->get('/');
+        $response = $this->withSession(['website_location' => ['source' => 'manual', 'city' => 'Kolkata', 'city_name' => 'Kolkata', 'label' => 'Kolkata', 'in_coverage' => true]])
+            ->get('/');
 
         $response->assertOk();
         $html = $response->getContent();
@@ -299,7 +303,8 @@ class FooterRedesignTest extends TestCase
             'footer_enabled' => '0',
         ], $admin);
 
-        $response = $this->get('/');
+        $response = $this->withSession(['website_location' => ['source' => 'manual', 'city' => 'Kolkata', 'city_name' => 'Kolkata', 'label' => 'Kolkata', 'in_coverage' => true]])
+            ->get('/');
 
         $response->assertOk();
         $response->assertDontSee('id="site-footer"', false);

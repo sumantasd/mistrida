@@ -126,6 +126,7 @@ class Section3ServiceCatalogueTest extends TestCase
             ->assertSee('BreadcrumbList')
             ->assertSee('<link rel="canonical" href="'.route('website.services.show', 'electrical-service').'">', false);
 
+        $this->withSession(['website_location' => ['source' => 'manual', 'city' => 'Kolkata', 'city_name' => 'Kolkata', 'label' => 'Kolkata', 'in_coverage' => true]]);
         Livewire::test(CategoryDetails::class, ['category' => $electrical])
             ->assertSet('selectedSubcategoryId', $firstSub->id)
             ->call('selectSubcategory', $secondSub->id)
@@ -142,7 +143,8 @@ class Section3ServiceCatalogueTest extends TestCase
 
         // Without MistriServicePrice, no fabricated base_price is shown
         $service->update(['base_price' => 999.00]);
-        $this->get(route('website.services.mistris', $service->slug))
+        $this->withSession(['website_location' => ['source' => 'manual', 'city' => 'Kolkata', 'city_name' => 'Kolkata', 'label' => 'Kolkata', 'in_coverage' => true]])
+            ->get(route('website.services.mistris', $service->slug))
             ->assertOk()
             ->assertSee($service->name)
             ->assertSee('On Profile / Quote')
@@ -158,7 +160,8 @@ class Section3ServiceCatalogueTest extends TestCase
             'is_active' => true,
         ]);
 
-        $this->get(route('website.services.mistris', $service->slug))
+        $this->withSession(['website_location' => ['source' => 'manual', 'city' => 'Kolkata', 'city_name' => 'Kolkata', 'label' => 'Kolkata', 'in_coverage' => true]])
+            ->get(route('website.services.mistris', $service->slug))
             ->assertOk()
             ->assertSee('349')
             ->assertSee($mistriUser->name);
@@ -192,7 +195,8 @@ class Section3ServiceCatalogueTest extends TestCase
             $this->makeEligibleMistriForCategory($cat, '98000033'.str_pad((string) $idx, 2, '0', STR_PAD_LEFT));
         }
 
-        $this->get('/')
+        $this->withSession(['website_location' => ['source' => 'manual', 'city' => 'Kolkata', 'city_name' => 'Kolkata', 'label' => 'Kolkata', 'in_coverage' => true]])
+            ->get('/')
             ->assertOk()
             ->assertSee('More Services');
 

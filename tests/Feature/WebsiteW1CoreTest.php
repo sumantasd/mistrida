@@ -74,6 +74,28 @@ class WebsiteW1CoreTest extends TestCase
             ]);
         }
 
+        $city = \App\Models\City::create(['name' => 'Kolkata', 'state' => 'West Bengal', 'slug' => 'kolkata-w1', 'is_active' => true]);
+        $area = \App\Models\ServiceArea::create(['city_id' => $city->id, 'name' => 'Salt Lake', 'pincode' => '700091', 'is_active' => true]);
+        $mistri = User::factory()->create(['status' => UserStatus::Active]);
+        $mistri->assignRole('mistri');
+        $profile = \App\Models\MistriProfile::create([
+            'user_id' => $mistri->id,
+            'provider_code' => 'MST-W1-1',
+            'verification_status' => \App\Enums\MistriVerificationStatus::Verified,
+            'is_available' => true,
+        ]);
+        $profile->categories()->sync([$elec->id => ['is_active' => true], $plumb->id => ['is_active' => true]]);
+        $profile->serviceAreas()->sync([$area->id => ['is_primary' => true]]);
+
+        $viewer = User::factory()->create([
+            'status' => UserStatus::Active,
+            'preferred_city_id' => $city->id,
+            'preferred_service_area_id' => $area->id,
+            'preferred_location_label' => 'Kolkata',
+        ]);
+        $viewer->assignRole('customer');
+        $this->actingAs($viewer);
+
         $this->get('/services')->assertOk()
             ->assertSee('All Service Categories')
             ->assertSee('Explore All Service');

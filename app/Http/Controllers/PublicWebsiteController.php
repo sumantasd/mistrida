@@ -5,10 +5,12 @@ namespace App\Http\Controllers;
 use App\Enums\BookingStatus;
 use App\Enums\MistriVerificationStatus;
 use App\Models\Booking;
+use App\Models\BookingOtp;
 use App\Models\City;
 use App\Models\CmsHomepageSection;
 use App\Models\CmsNavigationItem;
 use App\Models\CmsPage;
+use App\Models\CustomerAddress;
 use App\Models\MistriProfile;
 use App\Models\Offer;
 use App\Models\PromotionalBanner;
@@ -18,16 +20,23 @@ use App\Models\ServiceCategory;
 use App\Services\Admin\ServiceCatalogService;
 use App\Services\Admin\WebsiteCmsService;
 use App\Services\Booking\AvailableMistriService;
+use App\Services\Booking\BookingOtpService;
+use App\Services\Booking\BookingService;
+use App\Services\Location\CustomerLocationContext;
+use App\Services\Location\LocationResolutionService;
+use App\Services\Media\MediaStorageService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\Storage;
 use Illuminate\View\View;
+use Symfony\Component\HttpFoundation\BinaryFileResponse;
 
 class PublicWebsiteController extends Controller
 {
-    public function home(Request $request, WebsiteCmsService $cms, ServiceCatalogService $catalog, AvailableMistriService $availableMistris): View|Response
+    public function home(Request $request, WebsiteCmsService $cms, ServiceCatalogService $catalog, AvailableMistriService $availableMistris, CustomerLocationContext $location): View|Response
     {
         $cms->ensureInitialContent();
         $settings = $cms->getWebsiteSettings();
@@ -41,8 +50,16 @@ class PublicWebsiteController extends Controller
             ->orderBy('display_order')
             ->get();
 
-        $cityFilter = $request->string('city')->trim()->toString();
-        $categories = $catalog->eligibleHomepageCategories($cityFilter !== '' ? $cityFilter : null);
+        $locationContext = $location->resolveFromRequest($request);
+        $cityFilter = (string) ($locationContext['city_name'] ?? '');
+        $categories = $locationContext['in_coverage']
+            ? $catalog->eligibleHomepageCategories(
+                cityFilter: $locationContext['city_name'],
+                serviceAreaId: $locationContext['service_area_id'],
+                cityId: $locationContext['city_id'],
+                enforceLocation: true,
+            )
+            : collect();
         $eligibleCategoryIds = $categories->pluck('id');
         $allEligibleServices = Service::query()
             ->where('is_active', true)
@@ -137,7 +154,15 @@ class PublicWebsiteController extends Controller
 
         $featuredStartingPrices = [];
         foreach ($servicesForPricing as $srv) {
-            $featuredStartingPrices[$srv->id] = $availableMistris->startingAtPriceForService($srv, $cityFilter !== '' ? $cityFilter : null);
+            $featuredStartingPrices[$srv->id] = $locationContext['in_coverage']
+                ? $availableMistris->startingAtPriceForService(
+                    $srv,
+                    cityFilter: $locationContext['city_name'],
+                    serviceAreaId: $locationContext['service_area_id'],
+                    cityId: $locationContext['city_id'],
+                    enforceLocation: true,
+                )
+                : null;
         }
 
         return view('website.home', array_merge($this->sharedLayoutData($cms), [
@@ -253,10 +278,25 @@ class PublicWebsiteController extends Controller
         ]));
     }
 
-    public function mistriProfile(Request $request, string $mistriSlug, WebsiteCmsService $cms, AvailableMistriService $availableMistris): View
+    public function mistriProfile(Request $request, string $mistriSlug, WebsiteCmsService $cms, AvailableMistriService $availableMistris, CustomerLocationContext $location): View
     {
         $cms->ensureInitialContent();
         $profile = $availableMistris->findPublicProfileBySlug($mistriSlug);
+        $locationContext = $location->resolveFromRequest($request);
+
+        $locationEligible = $locationContext['in_coverage'] && $profile->serviceAreas->contains(function ($area) use ($locationContext): bool {
+            if (! $area->is_active || ! $area->city?->is_active) {
+                return false;
+            }
+            if ($locationContext['service_area_id'] !== null) {
+                return (int) $area->id === (int) $locationContext['service_area_id'];
+            }
+            if ($locationContext['city_id'] !== null) {
+                return (int) $area->city_id === (int) $locationContext['city_id'];
+            }
+
+            return false;
+        });
 
         $selectedService = null;
         if ($request->filled('service')) {
@@ -290,31 +330,43 @@ class PublicWebsiteController extends Controller
             'selectedService' => $selectedService,
             'reviews' => $reviews,
             'qualifiedServices' => $qualifiedServices,
+            'locationEligible' => $locationEligible,
             'seoTitle' => "{$profile->user->name} — Verified Mistri | {$siteName}",
             'seoDescription' => $profile->bio ?: "View verified Mistri profile, skills, service areas, and availability for {$profile->user->name}.",
             'canonicalUrl' => route('website.mistris.show', $profile->provider_code),
         ]));
     }
 
-    public function bookMistri(Service $service, string $mistriSlug, WebsiteCmsService $cms, AvailableMistriService $availableMistris): View
+    public function bookMistri(Request $request, Service $service, string $mistriSlug, WebsiteCmsService $cms, AvailableMistriService $availableMistris, CustomerLocationContext $location): View
     {
         $cms->ensureInitialContent();
         $service->loadMissing(['category:id,name,slug,is_active', 'subcategory:id,name,slug,is_active', 'addons' => fn ($q) => $q->where('service_addons.is_active', true)]);
 
         abort_unless($service->is_active && $service->category?->is_active, 404);
         $profile = $availableMistris->findPublicProfileBySlug($mistriSlug);
+        $locationContext = $location->resolveFromRequest($request);
+
+        $locationEligible = $locationContext['in_coverage'] && $availableMistris->isMistriEligibleForService(
+            profile: $profile,
+            service: $service,
+            serviceAreaId: $locationContext['service_area_id'],
+            cityId: $locationContext['city_id'],
+            cityFilter: $locationContext['city_name'],
+            enforceLocation: true,
+        );
 
         $siteName = $cms->getWebsiteSettings()['site_name'];
 
         return view('website.book-mistri', array_merge($this->sharedLayoutData($cms), [
             'service' => $service,
             'profile' => $profile,
+            'locationEligible' => $locationEligible,
             'seoTitle' => "Book {$profile->user->name} for {$service->name} | {$siteName}",
             'seoDescription' => "Schedule {$service->name} with {$profile->user->name} on {$siteName}.",
         ]));
     }
 
-    public function customerBookingShow(Booking $booking, WebsiteCmsService $cms): View
+    public function customerBookingShow(Booking $booking, WebsiteCmsService $cms, BookingOtpService $otpService): View
     {
         abort_unless((int) $booking->customer_id === (int) auth()->id(), 403);
 
@@ -329,10 +381,48 @@ class PublicWebsiteController extends Controller
             'statusHistories' => fn ($q) => $q->latest('id'),
         ]);
 
+        $customer = auth()->user();
+        $startJobOtp = in_array($booking->status, [BookingStatus::Confirmed, BookingStatus::OnTheWay, BookingStatus::Arrived], true)
+            ? $otpService->getCustomerOtp($customer, $booking, BookingOtp::PURPOSE_START_JOB)
+            : null;
+        $completionOtp = $booking->status === BookingStatus::AwaitingCustomerVerification
+            ? $otpService->getCustomerOtp($customer, $booking, BookingOtp::PURPOSE_COMPLETE_JOB)
+            : null;
+
         return view('customer.booking-show', array_merge($this->sharedLayoutData($cms), [
             'booking' => $booking,
+            'startJobOtp' => $startJobOtp,
+            'completionOtp' => $completionOtp,
             'seoTitle' => "Booking {$booking->booking_number} | ".$cms->getWebsiteSettings()['site_name'],
         ]));
+    }
+
+    public function customerRefreshBookingOtp(Request $request, Booking $booking, BookingService $bookingService): RedirectResponse
+    {
+        abort_unless((int) $booking->customer_id === (int) auth()->id(), 403);
+
+        $validated = $request->validate([
+            'purpose' => ['required', 'in:start_job,complete_job'],
+        ]);
+
+        try {
+            $bookingService->refreshCustomerOtp($request->user(), $booking->id, $validated['purpose']);
+
+            return back()->with('status', 'A fresh verification code has been generated.');
+        } catch (\Throwable $e) {
+            return back()->with('error', $e->getMessage());
+        }
+    }
+
+    public function customerAddressDoorImage(CustomerAddress $address, MediaStorageService $media): BinaryFileResponse
+    {
+        abort_unless((int) $address->user_id === (int) auth()->id(), 403);
+        abort_unless((string) $address->door_image_path !== '', 404);
+
+        $disk = $media->privateDisk();
+        abort_unless(Storage::disk($disk)->exists($address->door_image_path), 404);
+
+        return response()->file(Storage::disk($disk)->path($address->door_image_path));
     }
 
     public function redirectLegacyPage(string $slug, WebsiteCmsService $cms): RedirectResponse
@@ -471,64 +561,40 @@ class PublicWebsiteController extends Controller
         return back()->with('inquiry_success', "Thank you! Your inquiry ({$inquiry->inquiry_number}) has been received.");
     }
 
-    public function saveLocation(Request $request): JsonResponse
+    public function saveLocation(Request $request, CustomerLocationContext $locationContext): JsonResponse
     {
         $validated = $request->validate([
             'label' => ['nullable', 'string', 'max:120'],
             'city' => ['nullable', 'string', 'max:80'],
+            'service_area_id' => ['nullable', 'integer'],
+            'latitude' => ['nullable', 'numeric', 'between:-90,90'],
+            'longitude' => ['nullable', 'numeric', 'between:-180,180'],
         ]);
 
         $label = trim((string) ($validated['label'] ?? ''));
         $cityInput = trim((string) ($validated['city'] ?? ''));
+        $hasGps = isset($validated['latitude'], $validated['longitude']) && $validated['latitude'] !== '' && $validated['longitude'] !== '';
+        $hasAreaId = ! empty($validated['service_area_id']);
 
-        if ($label === '' && $cityInput === '') {
-            $request->session()->forget('website_location');
-            if ($request->user()) {
-                $request->user()->update([
-                    'preferred_city_id' => null,
-                    'preferred_location_label' => null,
-                ]);
-            }
+        if (! $hasGps && ! $hasAreaId && $label === '' && $cityInput === '') {
+            $locationContext->clearLocation($request);
 
             return response()->json([
                 'success' => true,
-                'data' => ['label' => '', 'city' => '', 'supported' => false],
-            ])->withoutCookie('mistri_da_location');
+                'data' => $locationContext->emptyContext(),
+            ])->withoutCookie(CustomerLocationContext::COOKIE_NAME);
         }
 
-        $lookupCity = $cityInput !== '' ? $cityInput : $label;
-        $matchedCity = City::query()
-            ->where('is_active', true)
-            ->whereRaw('LOWER(name) = ?', [strtolower($lookupCity)])
-            ->first();
-
-        if ($matchedCity === null) {
-            return response()->json([
-                'success' => false,
-                'message' => 'Selected city is not currently supported.',
-                'errors' => ['city' => ['Selected city is not currently supported.']],
-            ], 422);
-        }
-
-        $payload = [
-            'label' => $label !== '' ? $label : $matchedCity->name,
-            'city' => $matchedCity->name,
-            'city_id' => $matchedCity->id,
-            'supported' => true,
-        ];
-
-        $request->session()->put('website_location', $payload);
-        if ($request->user()) {
-            $request->user()->update([
-                'preferred_city_id' => $matchedCity->id,
-                'preferred_location_label' => $payload['label'],
-            ]);
-        }
+        $resolved = $locationContext->resolveExplicit($validated);
+        $locationContext->persistToSessionAndUser($request, $resolved);
 
         return response()->json([
             'success' => true,
-            'data' => $payload,
-        ])->cookie('mistri_da_location', json_encode($payload), 60 * 24 * 30, '/', null, false, false);
+            'data' => array_merge($resolved, [
+                'city' => $resolved['city_name'] ?? '',
+                'supported' => (bool) $resolved['in_coverage'],
+            ]),
+        ])->withCookie($locationContext->makeCookie($resolved));
     }
 
     public function sitemap(WebsiteCmsService $cms): Response
@@ -574,37 +640,25 @@ class PublicWebsiteController extends Controller
             ->orderBy('display_order')
             ->get();
 
-        $savedLocation = request()->session()->get('website_location');
-        if (! is_array($savedLocation) && request()->user()?->preferred_city_id) {
-            $prefCity = request()->user()->preferredCity()->where('is_active', true)->first();
-            if ($prefCity !== null) {
-                $savedLocation = [
-                    'label' => request()->user()->preferred_location_label ?: $prefCity->name,
-                    'city' => $prefCity->name,
-                    'city_id' => $prefCity->id,
-                    'supported' => true,
-                ];
-            }
-        }
-        if (! is_array($savedLocation) && request()->cookies->has('mistri_da_location')) {
-            $decoded = json_decode((string) request()->cookie('mistri_da_location'), true);
-            if (is_array($decoded) && ! empty($decoded['label'])) {
-                $savedLocation = $decoded;
-            }
-        }
+        $locationContext = app(CustomerLocationContext::class)->resolveFromRequest(request());
+        $savedLocation = $locationContext['has_location'] ? array_merge($locationContext, [
+            'city' => $locationContext['city_name'] ?? '',
+            'supported' => (bool) $locationContext['in_coverage'],
+        ]) : null;
 
-        $cityParam = request()->string('city')->trim()->toString();
-        $headerCity = $cityParam !== ''
-            ? $cityParam
-            : (is_array($savedLocation) ? ($savedLocation['city'] ?? null) : null);
-
-        $headerCategories = app(ServiceCatalogService::class)->eligibleHomepageCategories($headerCity);
+        $headerCategories = app(ServiceCatalogService::class)->eligibleHomepageCategories(
+            cityFilter: $locationContext['city_name'],
+            serviceAreaId: $locationContext['service_area_id'],
+            cityId: $locationContext['city_id'],
+            enforceLocation: true,
+        );
 
         return [
             'websiteSettings' => $cms->getWebsiteSettings(),
             'headerNav' => $headerNav,
             'headerCategories' => $headerCategories,
-            'savedLocation' => is_array($savedLocation) ? $savedLocation : null,
+            'savedLocation' => $savedLocation,
+            'locationContext' => $locationContext,
             'footerQuick' => $footerQuick,
             'footerServices' => $footerServices,
             'footerSupport' => $footerSupport,

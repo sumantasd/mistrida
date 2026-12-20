@@ -84,7 +84,15 @@ class GatewayConfigService
                 ? filter_var($financeRows['cash_on_service_enabled'], FILTER_VALIDATE_BOOLEAN)
                 : true;
 
-            $onlineEnabled = $active !== null;
+            $customerBookingOnlineEnabled = isset($financeRows['customer_booking_online_payment_enabled'])
+                ? filter_var($financeRows['customer_booking_online_payment_enabled'], FILTER_VALIDATE_BOOLEAN)
+                : false;
+
+            $subscriptionOnlineEnabled = isset($financeRows['subscription_online_payment_enabled'])
+                ? filter_var($financeRows['subscription_online_payment_enabled'], FILTER_VALIDATE_BOOLEAN)
+                : false;
+
+            $onlineEnabled = $active !== null && $customerBookingOnlineEnabled;
             $methods = [];
             if ($cashEnabled) {
                 $methods[] = 'cash_on_service';
@@ -97,11 +105,55 @@ class GatewayConfigService
                 'currency' => (string) ($financeRows['currency'] ?? 'INR'),
                 'cash_on_service_enabled' => $cashEnabled,
                 'online_payment_enabled' => $onlineEnabled,
+                'customer_booking_online_payment_enabled' => $customerBookingOnlineEnabled,
+                'subscription_online_payment_enabled' => $subscriptionOnlineEnabled,
+                'wallet_recharge_online_payment_enabled' => $active !== null,
                 'active_online_gateway' => $active?->provider_key,
                 'active_environment' => $active ? ($active->public_config['environment'] ?? 'sandbox') : null,
                 'available_methods' => $methods,
             ];
         });
+    }
+
+    public function isCustomerBookingOnlineEnabled(): bool
+    {
+        $val = SystemSetting::query()
+            ->where('group', 'finance')
+            ->where('key', 'customer_booking_online_payment_enabled')
+            ->value('value');
+
+        return $val !== null && filter_var($val, FILTER_VALIDATE_BOOLEAN);
+    }
+
+    public function isSubscriptionOnlineEnabled(): bool
+    {
+        $val = SystemSetting::query()
+            ->where('group', 'finance')
+            ->where('key', 'subscription_online_payment_enabled')
+            ->value('value');
+
+        return $val !== null && filter_var($val, FILTER_VALIDATE_BOOLEAN);
+    }
+
+    public function setPaymentFeatureFlag(string $key, bool $enabled, User $actor): void
+    {
+        if (! in_array($key, ['customer_booking_online_payment_enabled', 'subscription_online_payment_enabled'], true)) {
+            throw ValidationException::withMessages(['key' => 'Invalid payment feature flag.']);
+        }
+
+        SystemSetting::query()->updateOrCreate(
+            ['group' => 'finance', 'key' => $key],
+            ['value' => $enabled ? '1' : '0', 'updated_by' => $actor->id]
+        );
+
+        Cache::forget(self::PUBLIC_CACHE_KEY);
+
+        $this->activityLogger->log(
+            action: 'payment.feature_flag_updated',
+            summary: "{$key} set to ".($enabled ? 'enabled' : 'disabled'),
+            actor: $actor,
+            newValues: ['key' => $key, 'enabled' => $enabled]
+        );
     }
 
     /**
@@ -434,6 +486,20 @@ class GatewayConfigService
         }
 
         return $this->resolveSetting($setting);
+    }
+
+    /**
+     * Safely check whether an enabled, properly configured active gateway is available.
+     */
+    public function hasUsableActiveGateway(): bool
+    {
+        try {
+            $this->resolveActiveGateway();
+
+            return true;
+        } catch (ValidationException) {
+            return false;
+        }
     }
 
     /**

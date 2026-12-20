@@ -142,35 +142,65 @@
     {{-- Create Customer Modal --}}
     @if ($showCreateModal)
         <div class="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4">
-            <div class="w-full max-w-lg rounded-2xl bg-white border border-slate-200 shadow-xl overflow-hidden">
-                <div class="bg-[#092D55] px-6 py-4 flex items-center justify-between text-white">
+            <div class="w-full max-w-2xl rounded-2xl bg-white border border-slate-200 shadow-xl overflow-hidden max-h-[90vh] flex flex-col">
+                <div class="bg-[#092D55] px-6 py-4 flex items-center justify-between text-white shrink-0">
                     <h3 class="text-base font-semibold">Add Customer Account</h3>
                     <button type="button" wire:click="closeModals" class="text-slate-300 hover:text-white text-sm cursor-pointer">Close</button>
                 </div>
 
-                <form wire:submit="createCustomer" class="p-6 space-y-4">
-                    <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                        <div>
-                            <label class="block text-xs font-semibold uppercase text-slate-600 mb-1">Full Name</label>
-                            <input type="text" wire:model="name" class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm focus:border-[#092D55] focus:outline-none">
-                            @error('name') <p class="mt-1 text-xs text-rose-600">{{ $message }}</p> @enderror
-                        </div>
-                        <div>
-                            <label class="block text-xs font-semibold uppercase text-slate-600 mb-1">Phone (E.164)</label>
-                            <input type="text" wire:model="phone" placeholder="+919876543210" class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm focus:border-[#092D55] focus:outline-none">
-                            @error('phone') <p class="mt-1 text-xs text-rose-600">{{ $message }}</p> @enderror
+                <form wire:submit="createCustomer" class="p-6 space-y-4 overflow-y-auto bg-[#F8FAFC]">
+                    {{-- 1. Basic Information --}}
+                    <div class="rounded-2xl bg-white border border-slate-200 p-4 space-y-3">
+                        <h4 class="text-xs font-extrabold uppercase tracking-wider text-[#092D55] border-b border-slate-100 pb-2">1. Basic Information</h4>
+                        <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                            <div>
+                                <label class="block text-xs font-semibold uppercase text-slate-600 mb-1">Full Name *</label>
+                                <input type="text" wire:model="name" class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm focus:border-[#092D55] focus:outline-none">
+                                @error('name') <p class="mt-1 text-xs text-rose-600">{{ $message }}</p> @enderror
+                            </div>
+                            <div>
+                                <label class="block text-xs font-semibold uppercase text-slate-600 mb-1">Phone (E.164) *</label>
+                                <input type="text" wire:model="phone" placeholder="+919876543210" class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm focus:border-[#092D55] focus:outline-none">
+                                @error('phone') <p class="mt-1 text-xs text-rose-600">{{ $message }}</p> @enderror
+                            </div>
+                            <div>
+                                <label class="block text-xs font-semibold uppercase text-slate-600 mb-1">Email (Optional)</label>
+                                <input type="email" wire:model="email" class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm focus:border-[#092D55] focus:outline-none">
+                                @error('email') <p class="mt-1 text-xs text-rose-600">{{ $message }}</p> @enderror
+                            </div>
                         </div>
                     </div>
 
-                    <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                        <div>
-                            <label class="block text-xs font-semibold uppercase text-slate-600 mb-1">Email (Optional)</label>
-                            <input type="email" wire:model="email" class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm focus:border-[#092D55] focus:outline-none">
-                            @error('email') <p class="mt-1 text-xs text-rose-600">{{ $message }}</p> @enderror
+                    {{-- 2. Personal Details --}}
+                    <div class="rounded-2xl bg-white border border-slate-200 p-4 space-y-3">
+                        <h4 class="text-xs font-extrabold uppercase tracking-wider text-[#092D55] border-b border-slate-100 pb-2">2. Personal Details</h4>
+                        <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                            <div>
+                                <label class="block text-xs font-semibold uppercase text-slate-600 mb-1">Alternate Phone</label>
+                                <input type="text" wire:model="alternate_phone" class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm focus:border-[#092D55] focus:outline-none">
+                            </div>
+                            <div>
+                                <label class="block text-xs font-semibold uppercase text-slate-600 mb-1">Gender</label>
+                                <select wire:model="gender" class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm focus:border-[#092D55] focus:outline-none">
+                                    <option value="">Unspecified</option>
+                                    <option value="male">Male</option>
+                                    <option value="female">Female</option>
+                                    <option value="other">Other</option>
+                                </select>
+                            </div>
+                            <div>
+                                <label class="block text-xs font-semibold uppercase text-slate-600 mb-1">Date of Birth</label>
+                                <input type="date" wire:model="dob" class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm focus:border-[#092D55] focus:outline-none">
+                            </div>
                         </div>
+                    </div>
+
+                    {{-- 3. Account Information --}}
+                    <div class="rounded-2xl bg-white border border-slate-200 p-4 space-y-3">
+                        <h4 class="text-xs font-extrabold uppercase tracking-wider text-[#092D55] border-b border-slate-100 pb-2">3. Account Information</h4>
                         <div>
-                            <label class="block text-xs font-semibold uppercase text-slate-600 mb-1">Status</label>
-                            <select wire:model="status" class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm focus:border-[#092D55] focus:outline-none">
+                            <label class="block text-xs font-semibold uppercase text-slate-600 mb-1">Account Status</label>
+                            <select wire:model="status" class="w-full sm:w-64 rounded-xl border border-slate-300 px-3 py-2 text-sm focus:border-[#092D55] focus:outline-none">
                                 @foreach ($statuses as $statusOpt)
                                     <option value="{{ $statusOpt->value }}">{{ ucfirst($statusOpt->value) }}</option>
                                 @endforeach
@@ -178,34 +208,18 @@
                         </div>
                     </div>
 
-                    <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                    {{-- 4. Additional Information --}}
+                    <div class="rounded-2xl bg-white border border-slate-200 p-4 space-y-3">
+                        <h4 class="text-xs font-extrabold uppercase tracking-wider text-[#092D55] border-b border-slate-100 pb-2">4. Additional Information</h4>
                         <div>
-                            <label class="block text-xs font-semibold uppercase text-slate-600 mb-1">Alt Phone</label>
-                            <input type="text" wire:model="alternate_phone" class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm focus:border-[#092D55] focus:outline-none">
-                        </div>
-                        <div>
-                            <label class="block text-xs font-semibold uppercase text-slate-600 mb-1">Gender</label>
-                            <select wire:model="gender" class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm focus:border-[#092D55] focus:outline-none">
-                                <option value="">Unspecified</option>
-                                <option value="male">Male</option>
-                                <option value="female">Female</option>
-                                <option value="other">Other</option>
-                            </select>
-                        </div>
-                        <div>
-                            <label class="block text-xs font-semibold uppercase text-slate-600 mb-1">Date of Birth</label>
-                            <input type="date" wire:model="dob" class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm focus:border-[#092D55] focus:outline-none">
+                            <label class="block text-xs font-semibold uppercase text-slate-600 mb-1">Admin Notes</label>
+                            <textarea wire:model="notes" rows="2" class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm focus:border-[#092D55] focus:outline-none"></textarea>
                         </div>
                     </div>
 
-                    <div>
-                        <label class="block text-xs font-semibold uppercase text-slate-600 mb-1">Notes</label>
-                        <textarea wire:model="notes" rows="2" class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm focus:border-[#092D55] focus:outline-none"></textarea>
-                    </div>
-
-                    <div class="pt-2 flex justify-end gap-3 border-t border-slate-100">
-                        <button type="button" wire:click="closeModals" class="rounded-xl border border-slate-300 px-4 py-2 text-sm font-medium text-slate-700 cursor-pointer">Cancel</button>
-                        <button type="submit" class="rounded-xl bg-[#FF7900] px-4 py-2 text-sm font-semibold text-white hover:bg-[#e56d00] cursor-pointer">Create Customer</button>
+                    <div class="pt-2 flex justify-end gap-3">
+                        <button type="button" wire:click="closeModals" class="rounded-xl border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-700 cursor-pointer">Cancel</button>
+                        <button type="submit" class="rounded-xl bg-[#FF7900] px-5 py-2 text-sm font-bold text-white hover:bg-[#e56d00] cursor-pointer">Create Customer</button>
                     </div>
                 </form>
             </div>

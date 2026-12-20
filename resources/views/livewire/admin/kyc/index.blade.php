@@ -12,12 +12,23 @@
     </div>
 
     <div class="rounded-2xl bg-[#F4F7FB] border border-slate-200 p-4 sm:p-5">
-        <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+        <div class="grid grid-cols-1 sm:grid-cols-4 gap-3">
             <div class="sm:col-span-2">
                 <input type="text"
                        wire:model.live.debounce.300ms="search"
                        placeholder="Search by Mistri name, Mistri ID, or phone..."
                        class="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-sm focus:border-[#092D55] focus:outline-none">
+            </div>
+            <div>
+                <select wire:model.live="applicationFilter"
+                        class="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-sm focus:border-[#092D55] focus:outline-none">
+                    <option value="">All Applications</option>
+                    <option value="pending_review">Pending Applications</option>
+                    <option value="approved">Approved Partners</option>
+                    <option value="rejected">Rejected Applications</option>
+                    <option value="suspended">Suspended Partners</option>
+                    <option value="incomplete">Incomplete Applications</option>
+                </select>
             </div>
             <div>
                 <select wire:model.live="statusFilter"
@@ -44,9 +55,9 @@
                         <tr>
                             <th class="px-5 py-3 font-semibold">Mistri / ID</th>
                             <th class="px-5 py-3 font-semibold">Phone</th>
-                            <th class="px-5 py-3 font-semibold">Documents</th>
-                            <th class="px-5 py-3 font-semibold">Status</th>
-                            <th class="px-5 py-3 font-semibold">Reviewed By</th>
+                            <th class="px-5 py-3 font-semibold">Documents &amp; Bank</th>
+                            <th class="px-5 py-3 font-semibold">Application / KYC</th>
+                            <th class="px-5 py-3 font-semibold">Applied / Reviewed</th>
                             <th class="px-5 py-3 font-semibold text-right">Action</th>
                         </tr>
                     </thead>
@@ -64,15 +75,36 @@
                                 <td class="px-5 py-3.5">
                                     <p class="font-semibold text-slate-900">{{ $app->user?->name ?? 'Unknown' }}</p>
                                     <p class="font-mono text-xs text-[#092D55]">{{ $app->provider_code }}</p>
+                                    @php
+                                        $appServiceNames = $app->servicePrices
+                                            ->filter(fn ($sp) => $sp->effectiveStatus() !== \App\Models\MistriServicePrice::STATUS_REMOVED)
+                                            ->map(fn ($sp) => $sp->service?->name)
+                                            ->filter()
+                                            ->values();
+                                    @endphp
+                                    @if ($appServiceNames->isNotEmpty())
+                                        <p class="text-[11px] text-slate-600 mt-0.5 line-clamp-2">{{ $appServiceNames->implode(', ') }}</p>
+                                    @endif
                                 </td>
                                 <td class="px-5 py-3.5 font-mono text-xs text-slate-700">{{ $app->user?->phone ?? '—' }}</td>
-                                <td class="px-5 py-3.5 text-xs text-slate-700">{{ $app->documents_count }} file(s)</td>
-                                <td class="px-5 py-3.5">
+                                <td class="px-5 py-3.5 text-xs text-slate-700">
+                                    <div>{{ $app->documents_count }} file(s)</div>
+                                    <div class="text-[11px] {{ $app->bankAccount?->is_verified ? 'text-emerald-700' : 'text-slate-500' }}">
+                                        {{ $app->bankAccount ? ($app->bankAccount->account_number_masked.' • '.($app->bankAccount->is_verified ? 'Bank Verified' : 'Bank Unverified')) : 'No Bank' }}
+                                    </div>
+                                </td>
+                                <td class="px-5 py-3.5 space-y-1">
                                     <span class="inline-flex rounded-full border px-2.5 py-0.5 text-xs font-medium {{ $vBadge }}">
                                         {{ ucfirst($vVal) }}
                                     </span>
+                                    <div class="text-[11px] text-slate-500">
+                                        {{ $app->effectiveApplicationStatus()->label() }}
+                                    </div>
                                 </td>
-                                <td class="px-5 py-3.5 text-xs text-slate-500">{{ $app->verifiedBy?->name ?? '—' }}</td>
+                                <td class="px-5 py-3.5 text-xs text-slate-500">
+                                    <div>{{ $app->created_at?->format('d M Y') }}</div>
+                                    <div>{{ $app->verifiedBy?->name ?? '—' }}</div>
+                                </td>
                                 <td class="px-5 py-3.5 text-right">
                                     <a href="{{ route('admin.kyc.show', $app->id) }}"
                                        class="inline-flex rounded-lg bg-[#092D55] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#072240]">

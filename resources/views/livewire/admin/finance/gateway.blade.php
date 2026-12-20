@@ -27,6 +27,41 @@
         </div>
     </div>
 
+    {{-- Independent Purpose-Level Payment Controls --}}
+    <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
+        <div class="rounded-xl bg-white border border-slate-200 p-4 flex items-center justify-between gap-3">
+            <div>
+                <p class="text-xs font-bold text-[#092D55]">Customer Online Booking Payment</p>
+                <p class="text-[11px] text-slate-500 mt-0.5">Default disabled. Cash / UPI on Service remains available.</p>
+            </div>
+            <button type="button" wire:click="toggleCustomerBookingOnline"
+                class="rounded-lg px-3 py-1.5 text-xs font-bold cursor-pointer {{ ($publicConfig['customer_booking_online_payment_enabled'] ?? false) ? 'bg-emerald-600 text-white' : 'bg-slate-200 text-slate-700' }}">
+                {{ ($publicConfig['customer_booking_online_payment_enabled'] ?? false) ? 'Enabled' : 'Disabled' }}
+            </button>
+        </div>
+
+        <div class="rounded-xl bg-white border border-slate-200 p-4 flex items-center justify-between gap-3">
+            <div>
+                <p class="text-xs font-bold text-[#092D55]">Subscription Online Payment</p>
+                <p class="text-[11px] text-slate-500 mt-0.5">Independent control for Customer &amp; Partner plans.</p>
+            </div>
+            <button type="button" wire:click="toggleSubscriptionOnline"
+                class="rounded-lg px-3 py-1.5 text-xs font-bold cursor-pointer {{ ($publicConfig['subscription_online_payment_enabled'] ?? false) ? 'bg-emerald-600 text-white' : 'bg-slate-200 text-slate-700' }}">
+                {{ ($publicConfig['subscription_online_payment_enabled'] ?? false) ? 'Enabled' : 'Disabled' }}
+            </button>
+        </div>
+
+        <div class="rounded-xl bg-white border border-slate-200 p-4 flex items-center justify-between gap-3">
+            <div>
+                <p class="text-xs font-bold text-[#092D55]">Partner Wallet Recharge</p>
+                <p class="text-[11px] text-slate-500 mt-0.5">Uses active gateway independently of booking checkout.</p>
+            </div>
+            <span class="rounded-lg px-3 py-1.5 text-xs font-bold {{ ($publicConfig['wallet_recharge_online_payment_enabled'] ?? false) ? 'bg-emerald-50 text-emerald-700' : 'bg-slate-100 text-slate-500' }}">
+                {{ ($publicConfig['wallet_recharge_online_payment_enabled'] ?? false) ? 'Active' : 'No Gateway' }}
+            </span>
+        </div>
+    </div>
+
     <div class="grid grid-cols-1 xl:grid-cols-3 gap-6">
         @foreach ($providers as $provider)
             @php($key = $provider['provider_key'])

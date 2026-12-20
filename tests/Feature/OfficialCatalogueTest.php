@@ -195,7 +195,8 @@ class OfficialCatalogueTest extends TestCase
         $ac->update(['is_active' => true]);
 
         // 1. Category without any Mistri is HIDDEN
-        $this->get('/')
+        $this->withSession(['website_location' => ['source' => 'manual', 'city' => 'Kolkata', 'city_name' => 'Kolkata', 'label' => 'Kolkata', 'in_coverage' => true]])
+            ->get('/')
             ->assertOk()
             ->assertDontSee('Electrical Service')
             ->assertDontSee('Plumbing Service')
@@ -212,7 +213,8 @@ class OfficialCatalogueTest extends TestCase
         $unverifiedMistri->categories()->attach($elec->id, ['is_active' => true]);
         $unverifiedMistri->serviceAreas()->attach($kolkataArea->id, ['radius_km' => 10, 'is_primary' => true]);
 
-        $this->get('/')->assertOk()->assertDontSee('Electrical Service');
+        $this->withSession(['website_location' => ['source' => 'manual', 'city' => 'Kolkata', 'city_name' => 'Kolkata', 'label' => 'Kolkata', 'in_coverage' => true]])
+            ->get('/')->assertOk()->assertDontSee('Electrical Service');
 
         // 3. Verified Mistri with Plumbing skill does NOT make Electrical visible (wrong skill)
         //    and with only inactive service area does NOT make Plumbing visible
@@ -226,7 +228,8 @@ class OfficialCatalogueTest extends TestCase
         $verifiedMistri->categories()->attach($plumb->id, ['is_active' => true]);
         $verifiedMistri->serviceAreas()->attach($inactiveArea->id, ['radius_km' => 10, 'is_primary' => true]);
 
-        $this->get('/')
+        $this->withSession(['website_location' => ['source' => 'manual', 'city' => 'Kolkata', 'city_name' => 'Kolkata', 'label' => 'Kolkata', 'in_coverage' => true]])
+            ->get('/')
             ->assertOk()
             ->assertDontSee('Electrical Service')
             ->assertDontSee('Plumbing Service');
@@ -236,7 +239,8 @@ class OfficialCatalogueTest extends TestCase
         // Also attach AC skill to test rule #6 (deactivated service keeps AC hidden!)
         $verifiedMistri->categories()->attach($ac->id, ['is_active' => true]);
 
-        $this->get('/')
+        $this->withSession(['website_location' => ['source' => 'manual', 'city' => 'Kolkata', 'city_name' => 'Kolkata', 'label' => 'Kolkata', 'in_coverage' => true]])
+            ->get('/')
             ->assertOk()
             ->assertSee('Plumbing Service')
             ->assertDontSee('Electrical Service')
@@ -248,7 +252,8 @@ class OfficialCatalogueTest extends TestCase
 
         // 6. Deactivating Plumbing category hides it immediately
         $plumb->update(['is_active' => false]);
-        $this->get('/')->assertOk()->assertDontSee('Plumbing Service');
+        $this->withSession(['website_location' => ['source' => 'manual', 'city' => 'Kolkata', 'city_name' => 'Kolkata', 'label' => 'Kolkata', 'in_coverage' => true]])
+            ->get('/')->assertOk()->assertDontSee('Plumbing Service');
 
         // 7. Re-enable Plumbing and also verify Electrical via Skill assignment + ordering (Electrical sort_order 1 before Plumbing sort_order 2)
         $plumb->update(['is_active' => true]);
@@ -264,7 +269,8 @@ class OfficialCatalogueTest extends TestCase
 
         // 8. Deactivating the only Electrical service hides Electrical immediately
         $elecService->update(['is_active' => false]);
-        $this->get('/')
+        $this->withSession(['website_location' => ['source' => 'manual', 'city' => 'Kolkata', 'city_name' => 'Kolkata', 'label' => 'Kolkata', 'in_coverage' => true]])
+            ->get('/')
             ->assertOk()
             ->assertDontSee('Electrical Service')
             ->assertSee('Plumbing Service');

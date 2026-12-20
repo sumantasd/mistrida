@@ -61,6 +61,14 @@ class MistriFinanceController extends Controller
 
     public function requestPayout(Request $request, FinanceService $financeService): JsonResponse
     {
+        $balance = $financeService->getMistriBalanceSummary($request->user()->id);
+        if (($balance['available_balance'] ?? 0) <= 0) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Payout requests are disabled for direct Cash/UPI customer collections.',
+            ], 422);
+        }
+
         $validated = $request->validate([
             'amount' => ['required', 'numeric', 'min:1'],
             'payout_method' => ['required', 'in:bank_transfer,upi'],

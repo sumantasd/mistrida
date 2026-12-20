@@ -3,6 +3,7 @@
 namespace App\Livewire\Admin\Subscriptions;
 
 use App\Models\CustomerSubscription;
+use App\Models\PartnerSubscription;
 use App\Models\Payment;
 use App\Models\SubscriptionPlan;
 use App\Models\User;
@@ -18,7 +19,7 @@ class Index extends Component
     use WithPagination;
 
     #[Url(as: 'tab')]
-    public string $activeTab = 'all';
+    public string $activeTab = 'overview';
 
     // Filters
     public string $search = '';
@@ -29,10 +30,11 @@ class Index extends Component
 
     // Plan form
     public ?int $editingPlanId = null;
+    public string $planUserType = 'customer';
     public string $planName = '';
     public string $planSlug = '';
     public string $planDescription = '';
-    public string $planInterval = 'monthly';
+    public string $planInterval = 'custom';
     public string $planPrice = '199';
     public string $planDurationDays = '30';
     public string $planBenefits = '';
@@ -40,18 +42,29 @@ class Index extends Component
     public bool $planExclusiveOffers = true;
     public bool $planSpecialSupport = true;
     public bool $planBookingPriority = true;
+    public bool $planFeaturedBadge = false;
+    public bool $planPremiumBadge = false;
+    public bool $planProfileVisibilityBoost = false;
+    public bool $planSearchPriority = false;
     public bool $planIsFreeDefault = false;
+    public bool $planIsFeaturedPlan = false;
     public bool $planIsActive = true;
     public string $planDisplayOrder = '1';
 
-    // Manual activation form
+    // Manual activation form (Customer & Partner)
     public string $manualCustomerQuery = '';
     public string $manualCustomerId = '';
     public string $manualPlanId = '';
     public string $manualReason = '';
 
+    public string $manualPartnerQuery = '';
+    public string $manualPartnerId = '';
+    public string $manualPartnerPlanId = '';
+    public string $manualPartnerReason = '';
+
     // Detail & deactivation modal
     public ?int $selectedSubscriptionId = null;
+    public ?int $selectedPartnerSubscriptionId = null;
     public string $deactivateReason = '';
 
     // Settings form
@@ -97,6 +110,7 @@ class Index extends Component
     {
         $plan = SubscriptionPlan::query()->findOrFail($planId);
         $this->editingPlanId = $plan->id;
+        $this->planUserType = $plan->user_type ?? 'customer';
         $this->planName = $plan->name;
         $this->planSlug = $plan->slug;
         $this->planDescription = (string) ($plan->description ?? '');
@@ -108,19 +122,27 @@ class Index extends Component
         $this->planExclusiveOffers = (bool) $plan->exclusive_offers;
         $this->planSpecialSupport = (bool) $plan->special_support;
         $this->planBookingPriority = (bool) $plan->booking_priority;
+        $this->planFeaturedBadge = (bool) $plan->featured_badge;
+        $this->planPremiumBadge = (bool) $plan->premium_badge;
+        $this->planProfileVisibilityBoost = (bool) $plan->profile_visibility_boost;
+        $this->planSearchPriority = (bool) $plan->search_priority;
         $this->planIsFreeDefault = (bool) $plan->is_free_default;
+        $this->planIsFeaturedPlan = (bool) $plan->is_featured_plan;
         $this->planIsActive = (bool) $plan->is_active;
         $this->planDisplayOrder = (string) $plan->display_order;
-        $this->activeTab = 'plans';
+        $this->activeTab = $this->planUserType === 'partner' ? 'partner_plans' : 'customer_plans';
     }
 
-    public function resetPlanForm(): void
+    public function resetPlanForm(?string $userType = null): void
     {
         $this->editingPlanId = null;
+        if ($userType !== null) {
+            $this->planUserType = $userType;
+        }
         $this->planName = '';
         $this->planSlug = '';
         $this->planDescription = '';
-        $this->planInterval = 'monthly';
+        $this->planInterval = 'custom';
         $this->planPrice = '199';
         $this->planDurationDays = '30';
         $this->planBenefits = '';
@@ -128,7 +150,12 @@ class Index extends Component
         $this->planExclusiveOffers = true;
         $this->planSpecialSupport = true;
         $this->planBookingPriority = true;
+        $this->planFeaturedBadge = $this->planUserType === 'partner';
+        $this->planPremiumBadge = $this->planUserType === 'partner';
+        $this->planProfileVisibilityBoost = $this->planUserType === 'partner';
+        $this->planSearchPriority = $this->planUserType === 'partner';
         $this->planIsFreeDefault = false;
+        $this->planIsFeaturedPlan = false;
         $this->planIsActive = true;
         $this->planDisplayOrder = '1';
     }
@@ -141,7 +168,9 @@ class Index extends Component
 
         try {
             $plan = $this->editingPlanId ? SubscriptionPlan::query()->findOrFail($this->editingPlanId) : null;
+            $userType = $this->activeTab === 'partner_plans' ? 'partner' : ($this->activeTab === 'customer_plans' ? 'customer' : $this->planUserType);
             $saved = $service->savePlan([
+                'user_type' => $userType,
                 'name' => $this->planName,
                 'slug' => $this->planSlug !== '' ? $this->planSlug : $this->planName,
                 'description' => $this->planDescription,
@@ -153,7 +182,12 @@ class Index extends Component
                 'exclusive_offers' => $this->planExclusiveOffers,
                 'special_support' => $this->planSpecialSupport,
                 'booking_priority' => $this->planBookingPriority,
+                'featured_badge' => $this->planFeaturedBadge,
+                'premium_badge' => $this->planPremiumBadge,
+                'profile_visibility_boost' => $this->planProfileVisibilityBoost,
+                'search_priority' => $this->planSearchPriority,
                 'is_free_default' => $this->planIsFreeDefault,
+                'is_featured_plan' => $this->planIsFeaturedPlan,
                 'is_active' => $this->planIsActive,
                 'display_order' => $this->planDisplayOrder,
             ], auth()->user(), $plan);
@@ -218,16 +252,67 @@ class Index extends Component
         }
     }
 
+    public function manualActivatePartner(SubscriptionService $service): void
+    {
+        $this->authorizeAdminPerm(['subscriptions.activate_manual', 'subscriptions.manage']);
+        $this->flashMessage = null;
+        $this->errorMessage = null;
+
+        try {
+            if ($this->manualPartnerId === '' || $this->manualPartnerPlanId === '') {
+                throw ValidationException::withMessages(['partner' => 'Select both a partner and a partner plan.']);
+            }
+            $partner = User::query()->findOrFail((int) $this->manualPartnerId);
+            $plan = SubscriptionPlan::query()->findOrFail((int) $this->manualPartnerPlanId);
+            $sub = $service->manualActivatePartner($partner, $plan, auth()->user(), $this->manualPartnerReason);
+
+            $this->flashMessage = "Manually activated {$plan->name} ({$sub->subscription_number}) for partner {$partner->name}.";
+            $this->manualPartnerId = '';
+            $this->manualPartnerPlanId = '';
+            $this->manualPartnerReason = '';
+        } catch (ValidationException $e) {
+            $this->errorMessage = collect($e->errors())->flatten()->first();
+        }
+    }
+
     public function selectSubscription(int $subscriptionId): void
     {
         $this->selectedSubscriptionId = $subscriptionId;
+        $this->selectedPartnerSubscriptionId = null;
+        $this->deactivateReason = '';
+    }
+
+    public function selectPartnerSubscription(int $subscriptionId): void
+    {
+        $this->selectedPartnerSubscriptionId = $subscriptionId;
+        $this->selectedSubscriptionId = null;
         $this->deactivateReason = '';
     }
 
     public function closeDetail(): void
     {
         $this->selectedSubscriptionId = null;
+        $this->selectedPartnerSubscriptionId = null;
         $this->deactivateReason = '';
+    }
+
+    public function manualDeactivatePartner(SubscriptionService $service): void
+    {
+        $this->authorizeAdminPerm(['subscriptions.activate_manual', 'subscriptions.manage']);
+        $this->flashMessage = null;
+        $this->errorMessage = null;
+
+        try {
+            if (! $this->selectedPartnerSubscriptionId) {
+                return;
+            }
+            $sub = PartnerSubscription::query()->findOrFail($this->selectedPartnerSubscriptionId);
+            $service->manualDeactivatePartner($sub, auth()->user(), $this->deactivateReason);
+            $this->flashMessage = "Partner subscription {$sub->subscription_number} deactivated.";
+            $this->deactivateReason = '';
+        } catch (ValidationException $e) {
+            $this->errorMessage = collect($e->errors())->flatten()->first();
+        }
     }
 
     public function manualDeactivate(SubscriptionService $service): void
@@ -290,31 +375,40 @@ class Index extends Component
 
     public function render(SubscriptionService $service): View
     {
+        $tab = $this->activeTab === 'all' ? 'customer_subscriptions' : ($this->activeTab === 'plans' ? 'customer_plans' : $this->activeTab);
+
         $filters = [
             'search' => $this->search,
             'plan_id' => $this->planFilter,
             'date_from' => $this->dateFrom,
             'date_to' => $this->dateTo,
-            'status' => match ($this->activeTab) {
+            'status' => match ($tab) {
                 'active' => 'active',
                 'expired' => 'expired',
                 default => $this->statusFilter,
             },
-            'expiring_soon' => $this->activeTab === 'expiring',
+            'expiring_soon' => $tab === 'expiring',
         ];
 
-        $subscriptions = in_array($this->activeTab, ['all', 'active', 'expiring', 'expired'], true)
+        $subscriptions = in_array($tab, ['customer_subscriptions', 'active', 'expiring', 'expired'], true)
             ? $service->paginateSubscriptions($filters, 15)
             : null;
 
-        $plans = $this->activeTab === 'plans'
-            ? $service->paginatePlans(['search' => $this->search], 15)
+        $partnerSubscriptions = in_array($tab, ['partner_subscriptions', 'expiring', 'expired'], true)
+            ? $service->paginatePartnerSubscriptions($filters, 15)
             : null;
 
-        $payments = $this->activeTab === 'payments'
+        $plans = in_array($tab, ['customer_plans', 'partner_plans'], true)
+            ? $service->paginatePlans([
+                'search' => $this->search,
+                'user_type' => $tab === 'partner_plans' ? 'partner' : 'customer',
+            ], 15)
+            : null;
+
+        $payments = $tab === 'payments'
             ? Payment::query()
                 ->where('payment_purpose', 'subscription')
-                ->with(['customer:id,name,phone', 'customerSubscription.plan:id,name'])
+                ->with(['customer:id,name,phone', 'mistri:id,name,phone', 'customerSubscription.plan:id,name', 'partnerSubscription.plan:id,name'])
                 ->latest('id')
                 ->paginate(15)
             : null;
@@ -325,22 +419,44 @@ class Index extends Component
                 ->find($this->selectedSubscriptionId)
             : null;
 
+        $selectedPartnerSubscription = $this->selectedPartnerSubscriptionId
+            ? PartnerSubscription::query()
+                ->with(['partner:id,name,phone,email', 'plan', 'activatedBy:id,name', 'payments.transactions'])
+                ->find($this->selectedPartnerSubscriptionId)
+            : null;
+
         $customers = User::query()
             ->role('customer')
-            ->when(trim($this->manualCustomerQuery) !== '', fn ($q) => $q->where('name', 'like', '%'.trim($this->manualCustomerQuery).'%')
-                ->orWhere('phone', 'like', '%'.trim($this->manualCustomerQuery).'%'))
+            ->when(trim($this->manualCustomerQuery) !== '', fn ($q) => $q->where(function ($sub): void {
+                $qStr = trim($this->manualCustomerQuery);
+                $sub->where('name', 'like', "%{$qStr}%")->orWhere('phone', 'like', "%{$qStr}%");
+            }))
+            ->orderBy('name')
+            ->limit(25)
+            ->get(['id', 'name', 'phone']);
+
+        $partners = User::query()
+            ->role('mistri')
+            ->when(trim($this->manualPartnerQuery) !== '', fn ($q) => $q->where(function ($sub): void {
+                $qStr = trim($this->manualPartnerQuery);
+                $sub->where('name', 'like', "%{$qStr}%")->orWhere('phone', 'like', "%{$qStr}%");
+            }))
             ->orderBy('name')
             ->limit(25)
             ->get(['id', 'name', 'phone']);
 
         return view('livewire.admin.subscriptions.index', [
+            'currentTab' => $tab,
             'analytics' => $service->getAnalytics(),
-            'allPlans' => SubscriptionPlan::query()->orderBy('display_order')->orderBy('id')->get(['id', 'name', 'billing_interval', 'price', 'is_active']),
+            'allPlans' => SubscriptionPlan::query()->orderBy('user_type')->orderBy('display_order')->orderBy('id')->get(['id', 'name', 'user_type', 'billing_interval', 'duration_days', 'price', 'is_active']),
             'subscriptions' => $subscriptions,
+            'partnerSubscriptions' => $partnerSubscriptions,
             'plans' => $plans,
             'payments' => $payments,
             'selectedSubscription' => $selectedSubscription,
+            'selectedPartnerSubscription' => $selectedPartnerSubscription,
             'customers' => $customers,
+            'partners' => $partners,
         ]);
     }
 }

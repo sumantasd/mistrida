@@ -70,6 +70,17 @@ class Phase2OffersMarketingTest extends TestCase
 
         $profile->categories()->attach($cat->id, ['is_active' => true]);
 
+        $city = \App\Models\City::firstOrCreate(['slug' => 'kolkata-offers'], ['name' => 'Kolkata', 'state' => 'West Bengal', 'is_active' => true]);
+        $area = \App\Models\ServiceArea::firstOrCreate(['pincode' => '700091', 'city_id' => $city->id], ['name' => 'Salt Lake', 'is_active' => true]);
+        $profile->serviceAreas()->syncWithoutDetaching([$area->id => ['is_primary' => true]]);
+
+        for ($day = 0; $day <= 6; $day++) {
+            \App\Models\MistriAvailability::firstOrCreate(
+                ['mistri_profile_id' => $profile->id, 'day_of_week' => $day],
+                ['start_time' => '09:00:00', 'end_time' => '21:00:00', 'is_active' => true]
+            );
+        }
+
         return $user;
     }
 
@@ -214,9 +225,11 @@ class Phase2OffersMarketingTest extends TestCase
         $futureDate = CarbonImmutable::now('Asia/Kolkata')->addDays(2)->toDateString();
 
         // Create booking with coupon applied
+        $areaId = $mistri->mistriProfile->serviceAreas()->value('service_areas.id');
         $bookingResp = $this->postJson('/api/v1/customer/bookings', [
             'service_id' => $service->id,
             'mistri_id' => $mistri->id,
+            'service_area_id' => $areaId,
             'scheduled_date' => $futureDate,
             'scheduled_time' => '11:00',
             'address_line' => 'Salt Lake, Kolkata',
@@ -247,8 +260,9 @@ class Phase2OffersMarketingTest extends TestCase
         $this->postJson('/api/v1/customer/bookings', [
             'service_id' => $service->id,
             'mistri_id' => $mistri->id,
+            'service_area_id' => $areaId,
             'scheduled_date' => $futureDate,
-            'scheduled_time' => '14:00',
+            'scheduled_time' => '13:00',
             'address_line' => 'Salt Lake, Kolkata',
             'problem_description' => 'Second tap',
             'coupon_code' => 'FEST20',

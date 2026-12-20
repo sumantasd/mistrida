@@ -26,6 +26,7 @@ class Payouts extends Component
 
     public function approve(int $payoutId, FinanceService $financeService): void
     {
+        abort_unless(auth()->user()?->can('payouts.manage'), 403);
         $this->resetMessages();
         try {
             $payout = MistriPayout::query()->findOrFail($payoutId);
@@ -38,6 +39,7 @@ class Payouts extends Component
 
     public function reject(int $payoutId, FinanceService $financeService): void
     {
+        abort_unless(auth()->user()?->can('payouts.manage'), 403);
         $this->resetMessages();
         try {
             $payout = MistriPayout::query()->findOrFail($payoutId);
@@ -50,6 +52,7 @@ class Payouts extends Component
 
     public function process(int $payoutId, FinanceService $financeService): void
     {
+        abort_unless(auth()->user()?->can('payouts.manage'), 403);
         $this->resetMessages();
         try {
             $payout = MistriPayout::query()->findOrFail($payoutId);
@@ -69,7 +72,13 @@ class Payouts extends Component
     public function render(): View
     {
         $query = MistriPayout::query()
-            ->with(['mistri:id,name,phone', 'reviewer:id,name', 'processor:id,name'])
+            ->with([
+                'mistri:id,name,phone',
+                'mistri.mistriProfile:id,user_id',
+                'mistri.mistriProfile.bankAccount:id,mistri_profile_id,bank_name,account_number_masked,ifsc_code,upi_id,is_verified',
+                'reviewer:id,name',
+                'processor:id,name',
+            ])
             ->latest('id');
 
         if ($this->status !== '') {

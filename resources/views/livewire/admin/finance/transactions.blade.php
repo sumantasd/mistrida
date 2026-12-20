@@ -3,6 +3,13 @@
         <div class="flex flex-wrap gap-3 items-center">
             <input type="text" wire:model.live.debounce.300ms="search" placeholder="Search TXN #, PAY #, or reference..."
                 class="w-72 rounded-lg border-slate-300 text-sm focus:border-[#092D55] focus:ring-[#092D55]" />
+            <select wire:model.live="purpose" class="rounded-lg border-slate-300 text-sm focus:border-[#092D55] focus:ring-[#092D55]">
+                <option value="">All Categories</option>
+                <option value="booking">Booking Payment</option>
+                <option value="wallet_recharge">Partner Wallet Recharge</option>
+                <option value="customer_subscription">Customer Subscription</option>
+                <option value="partner_subscription">Partner Subscription</option>
+            </select>
             <select wire:model.live="type" class="rounded-lg border-slate-300 text-sm focus:border-[#092D55] focus:ring-[#092D55]">
                 <option value="">All Types</option>
                 <option value="charge">Charge</option>
@@ -21,6 +28,7 @@
                     <tr>
                         <th class="px-4 py-3 text-left">Transaction #</th>
                         <th class="px-4 py-3 text-left">Payment #</th>
+                        <th class="px-4 py-3 text-left">Category</th>
                         <th class="px-4 py-3 text-left">Booking #</th>
                         <th class="px-4 py-3 text-left">Type</th>
                         <th class="px-4 py-3 text-left">Status</th>
@@ -39,6 +47,23 @@
                                         {{ $txn->payment->payment_number }}
                                     </a>
                                 @endif
+                            </td>
+                            <td class="px-4 py-3">
+                                @php
+                                    $pPurpose = $txn->payment?->payment_purpose ?? 'booking';
+                                    $catLabel = match (true) {
+                                        $pPurpose === 'wallet_recharge' => 'Partner Wallet Recharge',
+                                        $pPurpose === 'subscription' && $txn->payment?->partner_subscription_id !== null => 'Partner Subscription',
+                                        $pPurpose === 'subscription' => 'Customer Subscription',
+                                        default => 'Booking Payment',
+                                    };
+                                    $catClass = match (true) {
+                                        $pPurpose === 'wallet_recharge' => 'bg-indigo-50 text-indigo-700',
+                                        $pPurpose === 'subscription' => 'bg-amber-50 text-amber-800',
+                                        default => 'bg-emerald-50 text-emerald-700',
+                                    };
+                                @endphp
+                                <span class="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold {{ $catClass }}">{{ $catLabel }}</span>
                             </td>
                             <td class="px-4 py-3 text-slate-600">{{ $txn->payment?->booking?->booking_number ?? '—' }}</td>
                             <td class="px-4 py-3 capitalize">{{ $txn->type }}</td>

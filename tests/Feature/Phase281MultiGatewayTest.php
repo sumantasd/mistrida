@@ -107,12 +107,18 @@ class Phase281MultiGatewayTest extends TestCase
         $this->postJson('/api/v1/admin/finance/gateways/phonepe/test')->assertOk();
         $this->postJson('/api/v1/admin/finance/gateways/phonepe/activate')->assertOk();
 
-        // Public config exposes only safe info, never secrets.
+        // Public config exposes only safe info, never secrets. Customer online booking payment is disabled by default.
         $pub = $this->getJson('/api/v1/payments/config')->assertOk();
         $this->assertSame('phonepe', $pub->json('data.active_online_gateway'));
-        $this->assertTrue($pub->json('data.online_payment_enabled'));
+        $this->assertFalse($pub->json('data.online_payment_enabled'));
+        $this->assertFalse($pub->json('data.customer_booking_online_payment_enabled'));
+        $this->assertTrue($pub->json('data.wallet_recharge_online_payment_enabled'));
         $this->assertTrue($pub->json('data.cash_on_service_enabled'));
         $this->assertStringNotContainsString('pp_secret_xyz_999', $pub->getContent());
+
+        // Enabling Customer Online Booking Payment exposes online_payment_enabled = true.
+        app(GatewayConfigService::class)->setPaymentFeatureFlag('customer_booking_online_payment_enabled', true, $superAdmin);
+        $this->assertTrue($this->getJson('/api/v1/payments/config')->json('data.online_payment_enabled'));
 
         // Configure Cashfree & switch PhonePe -> Cashfree; PhonePe becomes inactive while keeping credentials.
         $this->putJson('/api/v1/admin/finance/gateways/cashfree', [
@@ -172,6 +178,7 @@ class Phase281MultiGatewayTest extends TestCase
             'webhook_password' => 'pp_wh_p',
         ], $superAdmin);
         $gwService->activateProvider('phonepe', $superAdmin);
+        app(GatewayConfigService::class)->setPaymentFeatureFlag('customer_booking_online_payment_enabled', true, $superAdmin);
 
         $gwService->updateProviderConfig('cashfree', [
             'environment' => 'sandbox',
@@ -242,7 +249,8 @@ class Phase281MultiGatewayTest extends TestCase
 
         $payment1->refresh();
         $this->assertSame(PaymentStatus::Paid, $payment1->status);
-        $this->assertNotNull($payment1->earning);
+        // Incomplete booking must not generate MistriEarning on online payment settlement
+        $this->assertNull($payment1->earning);
 
         // Duplicate webhook delivery is idempotent.
         $dup = $this->call('POST', '/api/v1/webhooks/phonepe', [], [], [], [
@@ -275,9 +283,10 @@ class Phase281MultiGatewayTest extends TestCase
         Sanctum::actingAs($customer, ['customer']);
         $this->postJson("/api/v1/customer/bookings/{$booking1->id}/payment/online")->assertStatus(422);
 
-        // Cash on Service continues working independently.
+        // Cash on Service continues working independently once completed.
         $booking3 = $this->makeBooking($customer, $mistri, $service, 600.00);
         $this->postJson("/api/v1/customer/bookings/{$booking3->id}/payment/cash-instructions")->assertOk();
+        $booking3->update(['status' => BookingStatus::Completed, 'completed_at' => now()]);
         $cosPayment = Payment::query()->where('booking_id', $booking3->id)->firstOrFail();
         $confirmedCos = app(FinanceService::class)->confirmCashOnService($cosPayment, $superAdmin);
         $this->assertSame(PaymentStatus::Paid, $confirmedCos->status);
@@ -302,6 +311,7 @@ class Phase281MultiGatewayTest extends TestCase
             ->set('forms.razorpay.webhook_secret', 'rzp_wh_ui_hidden')
             ->call('saveProvider', 'razorpay')
             ->call('activateProvider', 'razorpay')
+            ->call('toggleCustomerBookingOnline')
             ->assertDontSee('rzp_secret_ui_hidden')
             ->assertDontSee('rzp_wh_ui_hidden');
 

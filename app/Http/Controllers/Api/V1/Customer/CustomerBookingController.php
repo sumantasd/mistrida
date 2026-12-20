@@ -5,23 +5,60 @@ namespace App\Http\Controllers\Api\V1\Customer;
 use App\Http\Controllers\Controller;
 use App\Models\Booking;
 use App\Services\Booking\BookingService;
+use App\Services\Location\CustomerLocationContext;
+use App\Services\Location\LocationResolutionService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 
 class CustomerBookingController extends Controller
 {
-    public function eligibleMistris(Request $request, int $serviceId, BookingService $service): JsonResponse
+    public function eligibleMistris(Request $request, int $serviceId, BookingService $service, CustomerLocationContext $location): JsonResponse
     {
-        $mistris = $service->listEligibleMistris(
-            serviceId: $serviceId,
-            serviceAreaId: $request->query('service_area_id') ? (int) $request->query('service_area_id') : null,
-            scheduledDate: $request->query('scheduled_date') ? (string) $request->query('scheduled_date') : null,
-            scheduledTime: $request->query('scheduled_time') ? (string) $request->query('scheduled_time') : null,
-            customer: $request->user(),
-        );
+        $locationContext = $location->resolveFromRequest($request);
+        if (! $locationContext['in_coverage']) {
+            return response()->json([
+                'success' => true,
+                'in_coverage' => false,
+                'message' => $locationContext['message'] ?? LocationResolutionService::NO_COVERAGE_MESSAGE,
+                'data' => [],
+            ]);
+        }
+
+        $areaId = $locationContext['service_area_id'];
+        if ($areaId === null && $locationContext['city_id'] !== null) {
+            // Restrict to active areas in the resolved city
+            $areaIds = \App\Models\ServiceArea::query()
+                ->where('city_id', $locationContext['city_id'])
+                ->where('is_active', true)
+                ->pluck('id');
+            if ($areaIds->isEmpty()) {
+                return response()->json([
+                    'success' => true,
+                    'in_coverage' => false,
+                    'message' => LocationResolutionService::NO_COVERAGE_MESSAGE,
+                    'data' => [],
+                ]);
+            }
+            $mistris = $service->listEligibleMistris(
+                serviceId: $serviceId,
+                serviceAreaId: null,
+                scheduledDate: $request->query('scheduled_date') ? (string) $request->query('scheduled_date') : null,
+                scheduledTime: $request->query('scheduled_time') ? (string) $request->query('scheduled_time') : null,
+                customer: $request->user(),
+            )->filter(fn ($m) => $m->mistriProfile?->serviceAreas()->whereIn('service_areas.id', $areaIds)->exists())->values();
+        } else {
+            $mistris = $service->listEligibleMistris(
+                serviceId: $serviceId,
+                serviceAreaId: $areaId,
+                scheduledDate: $request->query('scheduled_date') ? (string) $request->query('scheduled_date') : null,
+                scheduledTime: $request->query('scheduled_time') ? (string) $request->query('scheduled_time') : null,
+                customer: $request->user(),
+            );
+        }
 
         return response()->json([
             'success' => true,
+            'in_coverage' => true,
             'message' => 'Eligible Mistris retrieved.',
             'data' => $mistris,
         ]);
@@ -47,12 +84,13 @@ class CustomerBookingController extends Controller
         $validated = $request->validate([
             'service_id' => ['required', 'integer', 'exists:services,id'],
             'mistri_id' => ['required', 'integer', 'exists:users,id'],
+            'customer_address_id' => ['nullable', 'integer', 'exists:customer_addresses,id'],
             'service_area_id' => ['nullable', 'integer', 'exists:service_areas,id'],
             'scheduled_date' => ['required', 'date'],
             'scheduled_time' => ['required', 'string'],
             'address' => ['nullable', 'array'],
-            'address_line' => ['required_without:address', 'string', 'max:500'],
-            'problem_description' => ['required', 'string', 'min:5', 'max:2000'],
+            'address_line' => ['required_without_all:address,customer_address_id', 'string', 'max:500'],
+            'problem_description' => ['nullable', 'string', 'max:2000'],
             'addon_ids' => ['nullable', 'array'],
             'addon_ids.*' => ['integer', 'exists:service_addons,id'],
             'coupon_code' => ['nullable', 'string', 'max:50'],

@@ -280,6 +280,10 @@ class Section4PartnerPortalTest extends TestCase
     {
         $fx = $this->seedCatalogFixture();
         [$partner, $profile] = $this->makePartner('9811110007');
+        $profile->update([
+            'application_status' => \App\Enums\PartnerApplicationStatus::ProfileIncomplete,
+            'verification_status' => \App\Enums\MistriVerificationStatus::Pending,
+        ]);
         $this->actingAs($partner);
 
         Livewire::test(Profile::class)
@@ -372,8 +376,7 @@ class Section4PartnerPortalTest extends TestCase
         Livewire::test(Bookings::class)
             ->call('acceptBooking', $booking->id);
 
-        $this->assertSame(BookingStatus::Accepted, $booking->fresh()->status);
-        $booking->update(['status' => BookingStatus::Confirmed, 'confirmed_at' => now()]);
+        $this->assertSame(BookingStatus::Confirmed, $booking->fresh()->status);
 
         Livewire::test(Bookings::class)
             ->call('startBooking', $booking->id)

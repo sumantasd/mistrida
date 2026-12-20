@@ -444,7 +444,8 @@
 
             @auth
                 <div class="relative group">
-                    <button type="button" class="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl border border-slate-200 hover:border-[#0A2540] text-sm font-semibold text-[#0A2540] cursor-pointer">
+                    <button type="button" class="inline-flex items-center gap-2 px-3 py-1.5 rounded-xl border border-slate-200 hover:border-[#0A2540] text-sm font-semibold text-[#0A2540] cursor-pointer">
+                        <x-customer-avatar :user="auth()->user()" size-class="w-7 h-7" text-class="text-[11px]" fallback="initials" />
                         <span class="max-w-[140px] truncate">{{ auth()->user()->name }}</span>
                         <svg class="w-3.5 h-3.5 text-slate-500" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M19 9l-7 7-7-7"/></svg>
                     </button>
@@ -550,8 +551,8 @@
             @auth
                 <div class="relative z-10 rounded-2xl bg-[#173B5A]/75 border border-white/15 p-3.5 shadow-lg space-y-2.5">
                     <div class="flex items-center gap-3">
-                        <div class="w-14 h-14 rounded-full bg-[#FF6B00] p-1 flex items-center justify-center overflow-hidden shrink-0 shadow-sm">
-                            <img src="{{ asset('images/avatars/mistri-neutral.svg') }}" alt="{{ auth()->user()->name }}" class="w-full h-full object-contain">
+                        <div class="w-14 h-14 rounded-full bg-[#FF6B00] ring-2 ring-[#FF6B00] flex items-center justify-center overflow-hidden shrink-0 shadow-sm">
+                            <x-customer-avatar :user="auth()->user()" size-class="w-14 h-14" fallback="illustration" />
                         </div>
                         <div class="min-w-0">
                             <p class="text-sm font-extrabold text-white truncate">{{ auth()->user()->name }}</p>
@@ -636,13 +637,50 @@
                     </button>
                 </div>
 
-                {{-- Navigation Menu (Exact 8 Items) --}}
+                {{-- Navigation Menu --}}
                 <nav aria-label="Drawer Navigation" class="rounded-2xl bg-white border border-slate-200/80 shadow-sm overflow-hidden divide-y divide-slate-100 text-sm font-semibold">
                     @php
+                        $drawerUser = auth()->user();
+                        $careBadge = 'FREE';
+                        $careBadgeClass = 'bg-slate-100 text-[#0A2540] border border-slate-200';
+
+                        if ($drawerUser && $drawerUser->hasRole('customer')) {
+                            $drawerActiveSub = $drawerUser->customerSubscriptions()
+                                ->where('status', 'active')
+                                ->where('billing_interval_snapshot', '!=', 'free')
+                                ->where(function ($q): void {
+                                    $q->whereNull('ends_at')->orWhere('ends_at', '>', now());
+                                })
+                                ->latest('ends_at')
+                                ->latest('id')
+                                ->first();
+
+                            if ($drawerActiveSub) {
+                                $careBadge = 'ACTIVE';
+                                $careBadgeClass = 'bg-emerald-50 text-[#059669] border border-emerald-200';
+                            } else {
+                                $drawerExpiredSub = $drawerUser->customerSubscriptions()
+                                    ->where('billing_interval_snapshot', '!=', 'free')
+                                    ->where(function ($q): void {
+                                        $q->where('status', 'expired')
+                                            ->orWhere(function ($sub): void {
+                                                $sub->where('status', 'active')->whereNotNull('ends_at')->where('ends_at', '<=', now());
+                                            });
+                                    })
+                                    ->exists();
+
+                                if ($drawerExpiredSub) {
+                                    $careBadge = 'EXPIRED';
+                                    $careBadgeClass = 'bg-rose-50 text-rose-700 border border-rose-200';
+                                }
+                            }
+                        }
+
                         $drawerLinks = [
                             ['label' => 'Home', 'url' => route('website.home'), 'active' => request()->routeIs('website.home'), 'icon' => 'home'],
                             ['label' => 'All Services', 'url' => route('website.services'), 'active' => request()->routeIs('website.services*'), 'icon' => 'grid'],
                             ['label' => 'My Bookings', 'url' => Route::has('customer.bookings') ? route('customer.bookings') : $loginUrl, 'active' => request()->routeIs('customer.bookings*'), 'icon' => 'calendar'],
+                            ['label' => 'Mistri Da Care', 'subtitle' => 'Membership & Benefits', 'url' => route('customer.subscriptions'), 'active' => request()->routeIs('customer.subscriptions'), 'icon' => 'crown', 'badge' => $careBadge, 'badge_class' => $careBadgeClass],
                             ['label' => 'Offers & Coupons', 'url' => route('website.offers'), 'active' => request()->routeIs('website.offers'), 'icon' => 'tag'],
                             ['label' => 'How It Works', 'url' => route('website.page', 'how-it-works'), 'active' => request()->is('how-it-works'), 'icon' => 'layers'],
                             ['label' => 'About Mistri Da', 'url' => route('website.page', 'about-us'), 'active' => request()->is('about-us'), 'icon' => 'info'],
@@ -655,36 +693,56 @@
                         <a
                             href="{{ $dLink['url'] }}"
                             data-drawer-link
-                            class="relative flex items-center justify-between gap-3 px-3.5 py-3 transition {{ $dLink['active'] ? 'bg-[#FFF1E6] text-[#FF6B00] font-bold' : 'text-[#0A2540] hover:bg-slate-50 active:bg-slate-100' }}"
+                            class="relative flex items-center justify-between gap-2.5 px-3.5 py-2.5 sm:py-3 transition {{ $dLink['active'] ? 'bg-[#FFF1E6] text-[#FF6B00] font-bold' : 'text-[#0A2540] hover:bg-slate-50 active:bg-slate-100' }}"
                         >
                             @if ($dLink['active'])
                                 <span class="absolute left-0 top-1.5 bottom-1.5 w-1 rounded-r-full bg-[#FF6B00]" aria-hidden="true"></span>
                             @endif
                             <span class="flex items-center gap-3 min-w-0">
-                                <span class="{{ $dLink['active'] ? 'text-[#FF6B00]' : 'text-[#64748B]' }} shrink-0">
-                                    @if ($dLink['icon'] === 'home')
-                                        <svg class="w-4.5 h-4.5" fill="none" stroke="currentColor" stroke-width="1.9" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M3 10.5L12 3l9 7.5V20a1 1 0 01-1 1h-5.5v-6h-5v6H4a1 1 0 01-1-1v-9.5z"/></svg>
-                                    @elseif ($dLink['icon'] === 'grid')
-                                        <svg class="w-4.5 h-4.5" fill="none" stroke="currentColor" stroke-width="1.9" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg>
-                                    @elseif ($dLink['icon'] === 'calendar')
-                                        <svg class="w-4.5 h-4.5" fill="none" stroke="currentColor" stroke-width="1.9" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="18" rx="2"/><path stroke-linecap="round" d="M16 2v4M8 2v4M3 10h18"/></svg>
-                                    @elseif ($dLink['icon'] === 'tag')
-                                        <svg class="w-4.5 h-4.5" fill="none" stroke="currentColor" stroke-width="1.9" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M9 9h.01M15 15h.01M9.5 14.5l5-5M4 7a2 2 0 012-2h12a2 2 0 012 2v2a2 2 0 100 4v2a2 2 0 01-2 2H6a2 2 0 01-2-2v-2a2 2 0 100-4V7z"/></svg>
-                                    @elseif ($dLink['icon'] === 'layers')
-                                        <svg class="w-4.5 h-4.5" fill="none" stroke="currentColor" stroke-width="1.9" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M12 2L2 7l10 5 10-5-10-5zM2 17l10 5 10-5M2 12l10 5 10-5"/></svg>
-                                    @elseif ($dLink['icon'] === 'info')
-                                        <svg class="w-4.5 h-4.5" fill="none" stroke="currentColor" stroke-width="1.9" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path stroke-linecap="round" d="M12 16v-4m0-4h.01"/></svg>
-                                    @elseif ($dLink['icon'] === 'mail')
-                                        <svg class="w-4.5 h-4.5" fill="none" stroke="currentColor" stroke-width="1.9" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><path stroke-linecap="round" stroke-linejoin="round" d="M3 7l9 6 9-6"/></svg>
-                                    @else
-                                        <svg class="w-4.5 h-4.5" fill="none" stroke="currentColor" stroke-width="1.9" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path stroke-linecap="round" d="M9.5 9a2.5 2.5 0 015 0c0 1.5-2.5 2-2.5 3.5m0 3.5h.01"/></svg>
+                                @if ($dLink['icon'] === 'crown')
+                                    <span class="w-7 h-7 rounded-lg bg-[#FFF1E6] text-[#FF6B00] border border-[#FDE4C8] flex items-center justify-center shrink-0">
+                                        <svg class="w-4 h-4" fill="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+                                            <path d="M5 16L3 5l5.5 5L12 4l3.5 6L21 5l-2 11H5zm0 2h14v2H5v-2z"/>
+                                        </svg>
+                                    </span>
+                                @else
+                                    <span class="{{ $dLink['active'] ? 'text-[#FF6B00]' : 'text-[#64748B]' }} shrink-0">
+                                        @if ($dLink['icon'] === 'home')
+                                            <svg class="w-4.5 h-4.5" fill="none" stroke="currentColor" stroke-width="1.9" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M3 10.5L12 3l9 7.5V20a1 1 0 01-1 1h-5.5v-6h-5v6H4a1 1 0 01-1-1v-9.5z"/></svg>
+                                        @elseif ($dLink['icon'] === 'grid')
+                                            <svg class="w-4.5 h-4.5" fill="none" stroke="currentColor" stroke-width="1.9" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg>
+                                        @elseif ($dLink['icon'] === 'calendar')
+                                            <svg class="w-4.5 h-4.5" fill="none" stroke="currentColor" stroke-width="1.9" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="18" rx="2"/><path stroke-linecap="round" d="M16 2v4M8 2v4M3 10h18"/></svg>
+                                        @elseif ($dLink['icon'] === 'tag')
+                                            <svg class="w-4.5 h-4.5" fill="none" stroke="currentColor" stroke-width="1.9" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M9 9h.01M15 15h.01M9.5 14.5l5-5M4 7a2 2 0 012-2h12a2 2 0 012 2v2a2 2 0 100 4v2a2 2 0 01-2 2H6a2 2 0 01-2-2v-2a2 2 0 100-4V7z"/></svg>
+                                        @elseif ($dLink['icon'] === 'layers')
+                                            <svg class="w-4.5 h-4.5" fill="none" stroke="currentColor" stroke-width="1.9" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M12 2L2 7l10 5 10-5-10-5zM2 17l10 5 10-5M2 12l10 5 10-5"/></svg>
+                                        @elseif ($dLink['icon'] === 'info')
+                                            <svg class="w-4.5 h-4.5" fill="none" stroke="currentColor" stroke-width="1.9" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path stroke-linecap="round" d="M12 16v-4m0-4h.01"/></svg>
+                                        @elseif ($dLink['icon'] === 'mail')
+                                            <svg class="w-4.5 h-4.5" fill="none" stroke="currentColor" stroke-width="1.9" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><path stroke-linecap="round" stroke-linejoin="round" d="M3 7l9 6 9-6"/></svg>
+                                        @else
+                                            <svg class="w-4.5 h-4.5" fill="none" stroke="currentColor" stroke-width="1.9" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path stroke-linecap="round" d="M9.5 9a2.5 2.5 0 015 0c0 1.5-2.5 2-2.5 3.5m0 3.5h.01"/></svg>
+                                        @endif
+                                    </span>
+                                @endif
+                                <span class="min-w-0">
+                                    <span class="block truncate leading-tight">{{ $dLink['label'] }}</span>
+                                    @if (! empty($dLink['subtitle']))
+                                        <span class="block text-[10px] font-medium text-[#64748B] truncate leading-tight mt-0.5">{{ $dLink['subtitle'] }}</span>
                                     @endif
                                 </span>
-                                <span class="truncate">{{ $dLink['label'] }}</span>
                             </span>
-                            @if (! $dLink['active'])
-                                <svg class="w-4 h-4 text-slate-400 shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M9 5l7 7-7 7"/></svg>
-                            @endif
+                            <span class="flex items-center gap-1.5 shrink-0">
+                                @if (! empty($dLink['badge']))
+                                    <span class="rounded-full px-2 py-0.5 text-[9px] font-extrabold tracking-wider {{ $dLink['badge_class'] }}">
+                                        {{ $dLink['badge'] }}
+                                    </span>
+                                @endif
+                                @if (! $dLink['active'])
+                                    <svg class="w-4 h-4 text-slate-400 shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M9 5l7 7-7 7"/></svg>
+                                @endif
+                            </span>
                         </a>
                     @endforeach
                 </nav>
@@ -922,10 +980,10 @@
         } catch (e) {}
     }
 
-    async function persistLocationToServer(label, city) {
+    async function persistLocationToServer(label, city, extra = {}, reloadAfter = false) {
         try {
             const token = document.querySelector('meta[name="csrf-token"]')?.getAttribute('content') || '';
-            await fetch('{{ route('website.location.save') }}', {
+            const res = await fetch('{{ route('website.location.save') }}', {
                 method: 'POST',
                 headers: {
                     'Content-Type': 'application/json',
@@ -935,8 +993,14 @@
                 body: JSON.stringify({
                     label: label === DEFAULT_LABEL ? '' : label,
                     city: city || '',
+                    service_area_id: extra.service_area_id ?? null,
+                    latitude: extra.latitude ?? null,
+                    longitude: extra.longitude ?? null,
                 }),
             });
+            if (reloadAfter && res.ok) {
+                window.location.reload();
+            }
         } catch (e) {}
     }
 
@@ -971,14 +1035,29 @@
                         }),
                     });
                     const payload = await response.json();
-                    if (!response.ok || !payload.success || !payload.data?.label) {
-                        throw new Error(payload.message || 'Unable to detect your city.');
+                    if (!response.ok || !payload.success || !payload.data) {
+                        throw new Error(payload.message || 'Unable to detect your location.');
                     }
 
-                    const detectedLabel = payload.data.label;
+                    if (!payload.data.in_coverage) {
+                        const outMsg = payload.data.message || 'No service provider available in this location.';
+                        applyLocationState('Outside Service Area', '');
+                        await persistLocationToServer('', '', {
+                            latitude: position.coords.latitude,
+                            longitude: position.coords.longitude,
+                        }, true);
+                        showStatus(outMsg, true);
+                        return;
+                    }
+
+                    const detectedLabel = payload.data.label || payload.data.service_area_name || payload.data.city;
                     const detectedCity = payload.data.city || detectedLabel;
                     applyLocationState(detectedLabel, detectedCity);
-                    persistLocationToServer(detectedLabel, detectedCity);
+                    await persistLocationToServer(detectedLabel, detectedCity, {
+                        service_area_id: payload.data.service_area_id,
+                        latitude: position.coords.latitude,
+                        longitude: position.coords.longitude,
+                    }, true);
                     showStatus(`Location set to ${detectedLabel}.`, false);
                     if (popover) {
                         setTimeout(() => popover.classList.add('hidden'), 900);
@@ -1099,7 +1178,7 @@
         topbarCitySelect.addEventListener('change', () => {
             if (topbarCitySelect.value) {
                 applyLocationState(topbarCitySelect.value, topbarCitySelect.value);
-                persistLocationToServer(topbarCitySelect.value, topbarCitySelect.value);
+                persistLocationToServer(topbarCitySelect.value, topbarCitySelect.value, {}, true);
                 clearStatus();
                 if (popover) popover.classList.add('hidden');
             }
@@ -1109,7 +1188,7 @@
     if (clearBtn) {
         clearBtn.addEventListener('click', () => {
             applyLocationState(DEFAULT_LABEL, '');
-            persistLocationToServer('', '');
+            persistLocationToServer('', '', {}, true);
             clearStatus();
         });
     }

@@ -1,4 +1,4 @@
-<div class="max-w-3xl mx-auto bg-white rounded-[16px] border border-slate-200 shadow-sm p-5 sm:p-8 space-y-6">
+<div class="space-y-5">
     @php
         $stepLabels = [
             1 => 'Account & OTP',
@@ -13,13 +13,14 @@
         ];
     @endphp
 
-    <div class="space-y-3">
+    <div class="space-y-2.5">
         <div class="flex items-center justify-between gap-2">
             <div>
-                <span class="inline-flex items-center px-2.5 py-1 rounded-full bg-[#FF6B00]/10 text-[#FF6B00] text-[11px] font-bold uppercase tracking-wider">Step {{ $step }} of 9</span>
-                <h1 class="mt-1.5 text-xl sm:text-2xl font-extrabold text-[#0A2540]">Partner Registration — {{ $stepLabels[$step] }}</h1>
+                <span class="inline-flex items-center px-2.5 py-0.5 rounded-full bg-[#FF6B00]/10 text-[#FF6B00] text-[10px] font-extrabold uppercase tracking-wider">Step {{ $step }} of 9</span>
+                <h2 class="mt-1 text-xl font-extrabold text-[#082B46] tracking-tight">Partner Registration</h2>
+                <p class="text-xs text-[#64748B]">{{ $stepLabels[$step] }}</p>
             </div>
-            <a href="{{ route('partner.login') }}" class="text-xs font-bold text-[#FF6B00] hover:underline shrink-0">Already registered?</a>
+            <a href="{{ route('partner.login') }}" data-switch-auth-tab="login" class="text-xs font-bold text-[#FF6B00] hover:underline shrink-0">Already registered?</a>
         </div>
         <div class="w-full bg-slate-100 rounded-full h-2 overflow-hidden">
             <div class="bg-[#FF6B00] h-2 rounded-full transition-all" style="width: {{ round(($step / 9) * 100) }}%"></div>
@@ -31,7 +32,58 @@
     @endif
 
     {{-- Step 1 --}}
-    @if ($step === 1)
+    @if ($step === 1 && ! $otpMandatory)
+        <form wire:submit="registerAccountWithPassword" class="space-y-4">
+            <div>
+                <label for="partner-reg-name" class="block text-xs font-bold text-[#0A2540] mb-1">Full Name *</label>
+                <input id="partner-reg-name" type="text" wire:model="name" class="w-full rounded-[12px] border border-slate-200 bg-[#F8FAFC] px-3.5 py-2.5 text-sm focus:border-[#FF6B00] focus:bg-white focus:outline-none" placeholder="Your full name" />
+                @error('name') <p class="mt-1 text-xs font-semibold text-rose-600">{{ $message }}</p> @enderror
+            </div>
+
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div>
+                    <label for="partner-reg-phone" class="block text-xs font-bold text-[#0A2540] mb-1">Mobile Number *</label>
+                    <div class="flex items-center rounded-[12px] border border-slate-200 bg-[#F8FAFC] focus-within:border-[#FF6B00] focus-within:bg-white transition">
+                        <span class="pl-3.5 pr-2 text-sm font-bold text-[#0A2540] border-r border-slate-200">+91</span>
+                        <input id="partner-reg-phone" type="tel" wire:model="phone" class="w-full bg-transparent px-3 py-2.5 text-sm focus:outline-none" placeholder="10-digit mobile number" />
+                    </div>
+                    @error('phone') <p class="mt-1 text-xs font-semibold text-rose-600">{{ $message }}</p> @enderror
+                </div>
+
+                <div>
+                    <label for="partner-reg-email" class="block text-xs font-bold text-[#0A2540] mb-1">Email (Optional)</label>
+                    <input id="partner-reg-email" type="email" wire:model="email" class="w-full rounded-[12px] border border-slate-200 bg-[#F8FAFC] px-3.5 py-2.5 text-sm focus:border-[#FF6B00] focus:bg-white focus:outline-none" placeholder="you@example.com" />
+                    @error('email') <p class="mt-1 text-xs font-semibold text-rose-600">{{ $message }}</p> @enderror
+                </div>
+            </div>
+
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div>
+                    <label for="partner-reg-password" class="block text-xs font-bold text-[#0A2540] mb-1">Password *</label>
+                    <div class="relative flex items-center rounded-[12px] border border-slate-200 bg-[#F8FAFC] focus-within:border-[#FF6B00] focus-within:bg-white transition">
+                        <input id="partner-reg-password" type="password" wire:model="password" class="w-full bg-transparent pl-3.5 pr-14 py-2.5 text-sm focus:outline-none" placeholder="Min. 8 chars (letters & numbers)" />
+                        <button type="button" onclick="const i = document.getElementById('partner-reg-password'); const s = i.type === 'password'; i.type = s ? 'text' : 'password'; this.textContent = s ? 'Hide' : 'Show';" class="absolute right-3 text-xs font-bold text-[#0A2540]/70 hover:text-[#FF6B00] cursor-pointer">Show</button>
+                    </div>
+                    @error('password') <p class="mt-1 text-xs font-semibold text-rose-600">{{ $message }}</p> @enderror
+                </div>
+
+                <div>
+                    <label for="partner-reg-password-confirm" class="block text-xs font-bold text-[#0A2540] mb-1">Confirm Password *</label>
+                    <div class="relative flex items-center rounded-[12px] border border-slate-200 bg-[#F8FAFC] focus-within:border-[#FF6B00] focus-within:bg-white transition">
+                        <input id="partner-reg-password-confirm" type="password" wire:model="password_confirmation" class="w-full bg-transparent pl-3.5 pr-14 py-2.5 text-sm focus:outline-none" placeholder="Re-enter password" />
+                        <button type="button" onclick="const i = document.getElementById('partner-reg-password-confirm'); const s = i.type === 'password'; i.type = s ? 'text' : 'password'; this.textContent = s ? 'Hide' : 'Show';" class="absolute right-3 text-xs font-bold text-[#0A2540]/70 hover:text-[#FF6B00] cursor-pointer">Show</button>
+                    </div>
+                </div>
+            </div>
+
+            <button type="submit"
+                    wire:loading.attr="disabled"
+                    class="w-full rounded-[12px] bg-[#FF6B00] hover:bg-[#e55f00] px-5 py-3 text-sm font-extrabold text-white shadow-sm transition cursor-pointer disabled:opacity-60">
+                <span wire:loading.remove wire:target="registerAccountWithPassword">Create Partner Account &amp; Continue &rarr;</span>
+                <span wire:loading wire:target="registerAccountWithPassword">Creating Account...</span>
+            </button>
+        </form>
+    @elseif ($step === 1)
         <div class="space-y-4">
             <div>
                 <label class="block text-xs font-bold text-[#0A2540] mb-1">Full Name *</label>
@@ -224,23 +276,25 @@
         </div>
     @endif
 
-    <div class="pt-4 border-t border-slate-100 flex items-center justify-between gap-3">
-        @if ($step > 1)
-            <button type="button" wire:click="previousStep" class="rounded-[12px] border border-slate-200 px-5 py-2.5 text-xs font-bold text-[#0A2540] hover:bg-slate-50 cursor-pointer">
-                &larr; Back
-            </button>
-        @else
-            <span></span>
-        @endif
+    @if ($step > 1 || $otpMandatory)
+        <div class="pt-4 border-t border-slate-100 flex items-center justify-between gap-3">
+            @if ($step > 1)
+                <button type="button" wire:click="previousStep" class="rounded-[12px] border border-slate-200 px-5 py-2.5 text-xs font-bold text-[#0A2540] hover:bg-slate-50 cursor-pointer">
+                    &larr; Back
+                </button>
+            @else
+                <span></span>
+            @endif
 
-        @if ($step < 9)
-            <button type="button" wire:click="nextStep" class="rounded-[12px] bg-[#FF6B00] hover:bg-[#e56d00] px-6 py-2.5 text-xs font-bold text-white shadow-xs cursor-pointer">
-                Continue &rarr;
-            </button>
-        @else
-            <button type="button" wire:click="submit" wire:loading.attr="disabled" class="rounded-[12px] bg-[#FF6B00] hover:bg-[#e56d00] px-6 py-2.5 text-xs font-bold text-white shadow-xs cursor-pointer">
-                Submit Registration
-            </button>
-        @endif
-    </div>
+            @if ($step < 9)
+                <button type="button" wire:click="nextStep" class="rounded-[12px] bg-[#FF6B00] hover:bg-[#e56d00] px-6 py-2.5 text-xs font-bold text-white shadow-xs cursor-pointer">
+                    Continue &rarr;
+                </button>
+            @else
+                <button type="button" wire:click="submit" wire:loading.attr="disabled" class="rounded-[12px] bg-[#FF6B00] hover:bg-[#e56d00] px-6 py-2.5 text-xs font-bold text-white shadow-xs cursor-pointer">
+                    Submit Registration
+                </button>
+            @endif
+        </div>
+    @endif
 </div>

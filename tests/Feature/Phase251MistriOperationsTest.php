@@ -145,7 +145,7 @@ class Phase251MistriOperationsTest extends TestCase
             ->assertOk()
             ->assertSee('Electrical Service')
             ->assertSee('House Wiring')
-            ->assertSee('Unverified Claim')
+            ->assertSee('Pending Verification')
             ->assertSee('09:00:00 - 13:00:00')
             ->assertSee('Salt Lake');
 

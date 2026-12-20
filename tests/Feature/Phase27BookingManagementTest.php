@@ -74,8 +74,11 @@ class Phase27BookingManagementTest extends TestCase
 
         Sanctum::actingAs($customer1, ['customer']);
 
+        $city = \App\Models\City::firstOrCreate(['slug' => 'kolkata-p27'], ['name' => 'Kolkata', 'state' => 'West Bengal', 'is_active' => true]);
+        $area = \App\Models\ServiceArea::firstOrCreate(['pincode' => '700091', 'city_id' => $city->id], ['name' => 'Salt Lake', 'is_active' => true]);
+
         // Eligible Mistri discovery returns only verified + matching category
-        $this->getJson("/api/v1/customer/services/{$activeService->id}/eligible-mistris")
+        $this->getJson("/api/v1/customer/services/{$activeService->id}/eligible-mistris?service_area_id={$area->id}")
             ->assertOk()
             ->assertSee('Verified Elec')
             ->assertDontSee('Unverified Elec')
@@ -129,6 +132,7 @@ class Phase27BookingManagementTest extends TestCase
         $createRes = $this->post('/api/v1/customer/bookings', [
             'service_id' => $activeService->id,
             'mistri_id' => $verifiedMistri->id,
+            'service_area_id' => $area->id,
             'scheduled_date' => $futureDate,
             'scheduled_time' => '11:00',
             'address_line' => 'Sector 5, Kolkata',
@@ -169,8 +173,9 @@ class Phase27BookingManagementTest extends TestCase
         $booking = app(BookingService::class)->createBooking($customer, [
             'service_id' => $service->id,
             'mistri_id' => $mistri1->id,
+            'service_area_id' => $mistri1->mistriProfile->serviceAreas()->value('service_areas.id'),
             'scheduled_date' => CarbonImmutable::now('Asia/Kolkata')->addDays(1)->toDateString(),
-            'scheduled_time' => '10:00',
+            'scheduled_time' => '11:00',
             'address_line' => 'Salt Lake',
             'problem_description' => 'AC cooling low',
         ]);
@@ -180,23 +185,16 @@ class Phase27BookingManagementTest extends TestCase
         $this->getJson("/api/v1/mistri/bookings/{$booking->id}")->assertForbidden();
         $this->postJson("/api/v1/mistri/bookings/{$booking->id}/accept")->assertForbidden();
 
-        // Mistri 1 accepts -> status is 'accepted' (not confirmed)
+        // Mistri 1 cannot start before accepting/confirming
         Sanctum::actingAs($mistri1, ['mistri']);
-        $this->postJson("/api/v1/mistri/bookings/{$booking->id}/accept")
-            ->assertOk()
-            ->assertJsonPath('data.status', 'accepted');
-
-        // Mistri cannot start before confirmation
         $this->postJson("/api/v1/mistri/bookings/{$booking->id}/start")->assertUnprocessable();
 
-        // Customer confirms -> confirmed
-        Sanctum::actingAs($customer, ['customer']);
-        $this->postJson("/api/v1/customer/bookings/{$booking->id}/confirm")
+        // Mistri 1 accepts -> automatically 'confirmed' (no second customer confirmation needed)
+        $this->postJson("/api/v1/mistri/bookings/{$booking->id}/accept")
             ->assertOk()
             ->assertJsonPath('data.status', 'confirmed');
 
         // Mistri starts -> in_progress, then completes -> completed
-        Sanctum::actingAs($mistri1, ['mistri']);
         $this->postJson("/api/v1/mistri/bookings/{$booking->id}/start")
             ->assertOk()
             ->assertJsonPath('data.status', 'in_progress');
@@ -219,8 +217,9 @@ class Phase27BookingManagementTest extends TestCase
         $booking = app(BookingService::class)->createBooking($customer, [
             'service_id' => $service->id,
             'mistri_id' => $mistri->id,
+            'service_area_id' => $mistri->mistriProfile->serviceAreas()->value('service_areas.id'),
             'scheduled_date' => CarbonImmutable::now('Asia/Kolkata')->addDays(1)->toDateString(),
-            'scheduled_time' => '14:00',
+            'scheduled_time' => '13:00',
             'address_line' => 'Park Street',
             'problem_description' => 'Kitchen cleaning',
         ]);
@@ -250,8 +249,9 @@ class Phase27BookingManagementTest extends TestCase
         $booking = app(BookingService::class)->createBooking($customer, [
             'service_id' => $service->id,
             'mistri_id' => $mistri1->id,
+            'service_area_id' => $mistri1->mistriProfile->serviceAreas()->value('service_areas.id'),
             'scheduled_date' => CarbonImmutable::now('Asia/Kolkata')->addDays(2)->toDateString(),
-            'scheduled_time' => '16:00',
+            'scheduled_time' => '15:00',
             'address_line' => 'Ballygunge',
             'problem_description' => 'Door hinge broken',
         ]);
@@ -334,6 +334,17 @@ class Phase27BookingManagementTest extends TestCase
         ]);
         foreach ($categoryIds as $cid) {
             $profile->categories()->attach($cid, ['is_active' => true]);
+        }
+
+        $city = \App\Models\City::firstOrCreate(['slug' => 'kolkata-p27'], ['name' => 'Kolkata', 'state' => 'West Bengal', 'is_active' => true]);
+        $area = \App\Models\ServiceArea::firstOrCreate(['pincode' => '700091', 'city_id' => $city->id], ['name' => 'Salt Lake', 'is_active' => true]);
+        $profile->serviceAreas()->syncWithoutDetaching([$area->id => ['is_primary' => true]]);
+
+        for ($day = 0; $day <= 6; $day++) {
+            \App\Models\MistriAvailability::firstOrCreate(
+                ['mistri_profile_id' => $profile->id, 'day_of_week' => $day],
+                ['start_time' => '09:00:00', 'end_time' => '21:00:00', 'is_active' => true]
+            );
         }
 
         return $user;

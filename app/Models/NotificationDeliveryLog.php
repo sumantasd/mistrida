@@ -9,8 +9,10 @@ class NotificationDeliveryLog extends Model
 {
     protected $fillable = [
         'notification_id',
+        'booking_id',
         'template_id',
         'recipient_id',
+        'user_device_id',
         'recipient_type',
         'sender_id',
         'channel',
@@ -20,6 +22,7 @@ class NotificationDeliveryLog extends Model
         'status',
         'provider_key',
         'provider_response',
+        'error_message',
         'idempotency_key',
         'sent_at',
         'delivered_at',
@@ -51,5 +54,15 @@ class NotificationDeliveryLog extends Model
     public function template(): BelongsTo
     {
         return $this->belongsTo(NotificationTemplate::class, 'template_id');
+    }
+
+    public function booking(): BelongsTo
+    {
+        return $this->belongsTo(Booking::class, 'booking_id');
+    }
+
+    public function userDevice(): BelongsTo
+    {
+        return $this->belongsTo(UserDevice::class, 'user_device_id');
     }
 }

@@ -205,7 +205,8 @@ class DesktopHeaderTest extends TestCase
 
     public function test_guest_and_authenticated_location_persistence_and_validation(): void
     {
-        City::create(['name' => 'Kolkata', 'slug' => 'kolkata', 'state' => 'West Bengal', 'is_active' => true]);
+        $kolkata = City::create(['name' => 'Kolkata', 'slug' => 'kolkata', 'state' => 'West Bengal', 'is_active' => true]);
+        \App\Models\ServiceArea::create(['city_id' => $kolkata->id, 'name' => 'Kolkata Central', 'is_active' => true]);
 
         // Guest saves supported location
         $this->postJson(route('website.location.save'), [

@@ -10,12 +10,18 @@
             <p class="mt-1 text-sm text-slate-600">Inspect Mistri partners, verification statuses, and account status.</p>
         </div>
 
-        @if (auth()->user()->can('mistris.verify'))
-            <a href="{{ route('admin.kyc.index') }}"
-               class="inline-flex items-center justify-center rounded-xl bg-[#FF7900] px-4 py-2.5 text-sm font-semibold text-white hover:bg-[#e56d00] transition-colors shrink-0">
-                KYC Verification Queue
+        <div class="flex flex-wrap items-center gap-2 shrink-0">
+            <a href="{{ route('admin.mistris.archived') }}"
+               class="inline-flex items-center justify-center rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-sm font-semibold text-[#092D55] hover:bg-slate-50 transition-colors">
+                Archived Mistris
             </a>
-        @endif
+            @if (auth()->user()->can('mistris.verify'))
+                <a href="{{ route('admin.kyc.index') }}"
+                   class="inline-flex items-center justify-center rounded-xl bg-[#FF7900] px-4 py-2.5 text-sm font-semibold text-white hover:bg-[#e56d00] transition-colors">
+                    KYC Verification Queue
+                </a>
+            @endif
+        </div>
     </div>
 
     @if ($flashSuccess)
@@ -23,6 +29,9 @@
             <span>{{ $flashSuccess }}</span>
             <button type="button" wire:click="$set('flashSuccess', null)" class="text-xs font-semibold text-emerald-700 cursor-pointer">Dismiss</button>
         </div>
+    @endif
+    @if ($flashError ?? null)
+        <div class="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800">{{ $flashError }}</div>
     @endif
 
     {{-- Search & Filters --}}
@@ -114,7 +123,19 @@
                                         {{ ucfirst($aVal) }}
                                     </span>
                                 </td>
-                                <td class="px-5 py-3.5 text-xs text-slate-600">{{ $profile?->service_area_summary ?? '—' }}</td>
+                                @php
+                                    $primaryArea = $profile?->serviceAreas?->firstWhere('pivot.is_primary', true) ?? $profile?->serviceAreas?->first();
+                                    $areaDisplay = $primaryArea
+                                        ? trim(implode(', ', array_filter([
+                                            $primaryArea->name,
+                                            $primaryArea->city?->name,
+                                            $primaryArea->city?->district,
+                                            $primaryArea->city?->state,
+                                            $primaryArea->pincode ? 'PIN ' . $primaryArea->pincode : null,
+                                        ])))
+                                        : ($profile?->service_area_summary ?: trim(implode(', ', array_filter([$profile?->city, $profile?->state]))) ?: '—');
+                                @endphp
+                                <td class="px-5 py-3.5 text-xs text-slate-600">{{ $areaDisplay }}</td>
                                 <td class="px-5 py-3.5 text-right space-x-2 whitespace-nowrap">
                                     <a href="{{ route('admin.mistris.show', $mistri->id) }}"
                                        class="inline-flex rounded-lg border border-[#092D55]/25 px-2.5 py-1 text-xs font-medium text-[#092D55] hover:bg-[#092D55]/5">
@@ -137,6 +158,10 @@
                                             Suspend
                                         </button>
                                     @endif
+                                    <button type="button" wire:click="confirmDeleteMistri({{ $mistri->id }})"
+                                            class="rounded-lg border border-rose-300 bg-rose-50 px-2.5 py-1 text-xs font-medium text-rose-700 hover:bg-rose-100 cursor-pointer">
+                                        Delete
+                                    </button>
                                 </td>
                             </tr>
                         @endforeach
@@ -163,6 +188,41 @@
                 <div class="flex justify-end gap-3 pt-2">
                     <button type="button" wire:click="closeModals" class="rounded-xl border border-slate-300 px-4 py-2 text-sm font-medium text-slate-700 cursor-pointer">Cancel</button>
                     <button type="button" wire:click="executeStatusChange" class="rounded-xl bg-[#FF7900] px-4 py-2 text-sm font-semibold text-white hover:bg-[#e56d00] cursor-pointer">Confirm</button>
+                </div>
+            </div>
+        </div>
+    @endif
+
+    @if ($showDeleteConfirmModal)
+        <div class="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4">
+            <div class="w-full max-w-md rounded-2xl bg-white border border-slate-200 shadow-xl p-6 space-y-4">
+                <h3 class="text-lg font-semibold text-rose-700">
+                    {{ ($deleteDependencies['has_history'] ?? false) ? 'Archive Mistri Account' : 'Delete Demo / Clean Mistri' }}
+                </h3>
+                <p class="text-sm text-slate-600">
+                    Target: <strong class="text-slate-900">{{ $deleteTargetName }}</strong>
+                </p>
+                @if ($deleteDependencies['has_history'] ?? false)
+                    <div class="rounded-xl bg-amber-50 border border-amber-200 p-3 text-xs text-amber-900 space-y-1">
+                        <p class="font-bold">Historical records detected:</p>
+                        <p>Bookings: {{ $deleteDependencies['bookings'] ?? 0 }} &bull; Earnings: {{ $deleteDependencies['earnings'] ?? 0 }} &bull; Payouts: {{ $deleteDependencies['payouts'] ?? 0 }} &bull; KYC Docs: {{ $deleteDependencies['documents'] ?? 0 }}@if(($deleteDependencies['other_refs'] ?? 0) > 0) &bull; Other Protected Records: {{ $deleteDependencies['other_refs'] }}@endif</p>
+                        <p>This account will be safely <strong>archived</strong> instead of permanently deleted so financial and audit history remain intact.</p>
+                    </div>
+                @else
+                    <div class="rounded-xl bg-rose-50 border border-rose-200 p-3 text-xs text-rose-900">
+                        No historical bookings, payouts, or KYC records exist. Confirming will permanently delete this demo/test Mistri account.
+                    </div>
+                @endif
+                <div>
+                    <label class="block text-xs font-semibold uppercase text-slate-600 mb-1">Mandatory Reason</label>
+                    <input type="text" wire:model="deleteReason" placeholder="e.g., Demo test account cleanup" class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm">
+                    @error('deleteReason') <p class="mt-1 text-xs text-rose-600">{{ $message }}</p> @enderror
+                </div>
+                <div class="flex justify-end gap-3 pt-2">
+                    <button type="button" wire:click="closeModals" class="rounded-xl border border-slate-300 px-4 py-2 text-sm font-medium text-slate-700 cursor-pointer">Cancel</button>
+                    <button type="button" wire:click="executeDeleteMistri" class="rounded-xl bg-rose-600 px-4 py-2 text-sm font-semibold text-white hover:bg-rose-700 cursor-pointer">
+                        {{ ($deleteDependencies['has_history'] ?? false) ? 'Confirm Archive' : 'Confirm Permanent Delete' }}
+                    </button>
                 </div>
             </div>
         </div>

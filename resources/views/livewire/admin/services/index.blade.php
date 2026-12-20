@@ -107,102 +107,123 @@
                     <h3 class="text-base font-semibold">{{ $editingId ? 'Edit Service' : 'Add Service' }}</h3>
                     <button type="button" wire:click="closeModals" class="text-slate-300 hover:text-white text-sm cursor-pointer">Close</button>
                 </div>
-                <form wire:submit="save" class="p-6 space-y-4 overflow-y-auto">
-                    <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                        <div>
-                            <label class="block text-xs font-semibold uppercase text-slate-600 mb-1">Category</label>
-                            <select wire:model.live="category_id" class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm">
-                                <option value="">Select Category...</option>
-                                @foreach ($categories as $cat)
-                                    <option value="{{ $cat->id }}">{{ $cat->name }}{{ $cat->is_active ? '' : ' (Inactive)' }}</option>
-                                @endforeach
-                            </select>
-                            @error('category_id') <p class="mt-1 text-xs text-rose-600">{{ $message }}</p> @enderror
+                <form wire:submit="save" class="p-6 space-y-5 overflow-y-auto bg-[#F8FAFC]">
+                    {{-- 1. Service Information --}}
+                    <div class="rounded-2xl bg-white border border-slate-200 p-4 sm:p-5 space-y-4">
+                        <h4 class="text-xs font-extrabold uppercase tracking-wider text-[#092D55] border-b border-slate-100 pb-2">1. Service Information</h4>
+                        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                            <div>
+                                <label class="block text-xs font-semibold uppercase text-slate-600 mb-1">Category *</label>
+                                <select wire:model.live="category_id" class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm focus:border-[#092D55] focus:outline-none">
+                                    <option value="">Select Category...</option>
+                                    @foreach ($categories as $cat)
+                                        <option value="{{ $cat->id }}">{{ $cat->name }}{{ $cat->is_active ? '' : ' (Inactive)' }}</option>
+                                    @endforeach
+                                </select>
+                                @error('category_id') <p class="mt-1 text-xs text-rose-600">{{ $message }}</p> @enderror
+                            </div>
+                            <div>
+                                <label class="block text-xs font-semibold uppercase text-slate-600 mb-1">Subcategory (Optional)</label>
+                                <select wire:model="subcategory_id" class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm focus:border-[#092D55] focus:outline-none">
+                                    <option value="">None</option>
+                                    @foreach ($subcategories as $sub)
+                                        <option value="{{ $sub->id }}">{{ $sub->name }}</option>
+                                    @endforeach
+                                </select>
+                                @error('subcategory_id') <p class="mt-1 text-xs text-rose-600">{{ $message }}</p> @enderror
+                            </div>
+                            <div>
+                                <label class="block text-xs font-semibold uppercase text-slate-600 mb-1">Service Name *</label>
+                                <input type="text" wire:model="name" class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm focus:border-[#092D55] focus:outline-none">
+                                @error('name') <p class="mt-1 text-xs text-rose-600">{{ $message }}</p> @enderror
+                            </div>
+                            <div>
+                                <label class="block text-xs font-semibold uppercase text-slate-600 mb-1">Slug (Optional)</label>
+                                <input type="text" wire:model="slug" class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm focus:border-[#092D55] focus:outline-none">
+                                @error('slug') <p class="mt-1 text-xs text-rose-600">{{ $message }}</p> @enderror
+                            </div>
                         </div>
                         <div>
-                            <label class="block text-xs font-semibold uppercase text-slate-600 mb-1">Subcategory (Optional)</label>
-                            <select wire:model="subcategory_id" class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm">
-                                <option value="">None</option>
-                                @foreach ($subcategories as $sub)
-                                    <option value="{{ $sub->id }}">{{ $sub->name }}</option>
-                                @endforeach
-                            </select>
-                            @error('subcategory_id') <p class="mt-1 text-xs text-rose-600">{{ $message }}</p> @enderror
-                        </div>
-                    </div>
-                    <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                        <div>
-                            <label class="block text-xs font-semibold uppercase text-slate-600 mb-1">Service Name</label>
-                            <input type="text" wire:model="name" class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm">
-                            @error('name') <p class="mt-1 text-xs text-rose-600">{{ $message }}</p> @enderror
-                        </div>
-                        <div>
-                            <label class="block text-xs font-semibold uppercase text-slate-600 mb-1">Slug (Optional)</label>
-                            <input type="text" wire:model="slug" class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm">
-                            @error('slug') <p class="mt-1 text-xs text-rose-600">{{ $message }}</p> @enderror
-                        </div>
-                    </div>
-                    <div class="grid grid-cols-1 sm:grid-cols-4 gap-3">
-                        <div>
-                            <label class="block text-xs font-semibold uppercase text-slate-600 mb-1">Pricing Type</label>
-                            <select wire:model="pricing_type" class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm">
-                                @foreach ($pricingTypes as $pt)
-                                    <option value="{{ $pt }}">{{ ucfirst(str_replace('_', ' ', $pt)) }}</option>
-                                @endforeach
-                            </select>
-                        </div>
-                        <div>
-                            <label class="block text-xs font-semibold uppercase text-slate-600 mb-1">Base Price (&#8377;)</label>
-                            <input type="number" step="0.01" min="0" wire:model="base_price" class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm">
-                        </div>
-                        <div>
-                            <label class="block text-xs font-semibold uppercase text-slate-600 mb-1">Inspection Fee (&#8377;)</label>
-                            <input type="number" step="0.01" min="0" wire:model="inspection_fee" class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm">
-                        </div>
-                        <div>
-                            <label class="block text-xs font-semibold uppercase text-slate-600 mb-1">Duration (Mins)</label>
-                            <input type="number" min="5" wire:model="estimated_duration_mins" class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm">
+                            <label class="block text-xs font-semibold uppercase text-slate-600 mb-1">Description</label>
+                            <textarea wire:model="description" rows="3" class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm focus:border-[#092D55] focus:outline-none" placeholder="Clear service scope, inclusions, and notes..."></textarea>
+                            @error('description') <p class="mt-1 text-xs text-rose-600">{{ $message }}</p> @enderror
                         </div>
                     </div>
-                    <div>
-                        <label class="block text-xs font-semibold uppercase text-slate-600 mb-1">Description</label>
-                        <textarea wire:model="description" rows="2" class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"></textarea>
-                    </div>
-                    <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                        <div>
-                            <label class="block text-xs font-semibold uppercase text-slate-600 mb-1">Cover Image (JPG/JPEG/PNG/WEBP, max 3 MB)</label>
-                            @if ($image && method_exists($image, 'temporaryUrl'))
-                                <img src="{{ $image->temporaryUrl() }}" alt="Preview" class="mb-2 h-20 w-28 rounded-xl object-cover border border-slate-200">
-                            @elseif ($existingImageUrl)
-                                <div class="mb-2 flex items-center gap-3">
-                                    <img src="{{ $existingImageUrl }}" alt="Current image" class="h-20 w-28 rounded-xl object-cover border border-slate-200">
-                                    <button type="button" wire:click="removeExistingImage" class="rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-1 text-xs font-semibold text-rose-700 hover:bg-rose-100 cursor-pointer">Remove Image</button>
-                                </div>
-                            @endif
-                            <input type="file" wire:model="image" accept=".jpg,.jpeg,.png,.webp" class="w-full text-xs text-slate-600">
-                            @error('image') <p class="mt-1 text-xs text-rose-600">{{ $message }}</p> @enderror
+
+                    {{-- 2. Pricing Information --}}
+                    <div class="rounded-2xl bg-white border border-slate-200 p-4 sm:p-5 space-y-4">
+                        <h4 class="text-xs font-extrabold uppercase tracking-wider text-[#092D55] border-b border-slate-100 pb-2">2. Pricing Information</h4>
+                        <div class="grid grid-cols-1 sm:grid-cols-4 gap-3.5">
+                            <div>
+                                <label class="block text-xs font-semibold uppercase text-slate-600 mb-1">Pricing Type</label>
+                                <select wire:model="pricing_type" class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm">
+                                    @foreach ($pricingTypes as $pt)
+                                        <option value="{{ $pt }}">{{ ucfirst(str_replace('_', ' ', $pt)) }}</option>
+                                    @endforeach
+                                </select>
+                            </div>
+                            <div>
+                                <label class="block text-xs font-semibold uppercase text-slate-600 mb-1">Base Price (&#8377;)</label>
+                                <input type="number" step="0.01" min="0" wire:model="base_price" class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm">
+                                @error('base_price') <p class="mt-1 text-xs text-rose-600">{{ $message }}</p> @enderror
+                            </div>
+                            <div>
+                                <label class="block text-xs font-semibold uppercase text-slate-600 mb-1">Inspection Fee (&#8377;)</label>
+                                <input type="number" step="0.01" min="0" wire:model="inspection_fee" class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm">
+                                @error('inspection_fee') <p class="mt-1 text-xs text-rose-600">{{ $message }}</p> @enderror
+                            </div>
+                            <div>
+                                <label class="block text-xs font-semibold uppercase text-slate-600 mb-1">Duration (Mins)</label>
+                                <input type="number" min="5" wire:model="estimated_duration_mins" class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm">
+                                @error('estimated_duration_mins') <p class="mt-1 text-xs text-rose-600">{{ $message }}</p> @enderror
+                            </div>
                         </div>
-                        <div>
-                            <label class="block text-xs font-semibold uppercase text-slate-600 mb-1">Gallery Images</label>
-                            <input type="file" multiple wire:model="gallery" class="w-full text-xs text-slate-600">
+                    </div>
+
+                    {{-- 3. Media & Gallery --}}
+                    <div class="rounded-2xl bg-white border border-slate-200 p-4 sm:p-5 space-y-4">
+                        <h4 class="text-xs font-extrabold uppercase tracking-wider text-[#092D55] border-b border-slate-100 pb-2">3. Media &amp; Gallery</h4>
+                        <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                            <div>
+                                <label class="block text-xs font-semibold uppercase text-slate-600 mb-1">Cover Image (JPG/PNG/WEBP, max 3 MB)</label>
+                                @if ($image && method_exists($image, 'temporaryUrl'))
+                                    <img src="{{ $image->temporaryUrl() }}" alt="Preview" class="mb-2 h-24 w-36 rounded-xl object-cover border border-slate-200">
+                                @elseif ($existingImageUrl)
+                                    <div class="mb-2 flex items-center gap-3">
+                                        <img src="{{ $existingImageUrl }}" alt="Current image" class="h-24 w-36 rounded-xl object-cover border border-slate-200">
+                                        <button type="button" wire:click="removeExistingImage" class="rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-1 text-xs font-semibold text-rose-700 hover:bg-rose-100 cursor-pointer">Remove Image</button>
+                                    </div>
+                                @endif
+                                <input type="file" wire:model="image" accept=".jpg,.jpeg,.png,.webp" class="w-full text-xs text-slate-600">
+                                @error('image') <p class="mt-1 text-xs text-rose-600">{{ $message }}</p> @enderror
+                            </div>
+                            <div>
+                                <label class="block text-xs font-semibold uppercase text-slate-600 mb-1">Gallery Images</label>
+                                <input type="file" multiple wire:model="gallery" accept=".jpg,.jpeg,.png,.webp" class="w-full text-xs text-slate-600">
+                                @error('gallery.*') <p class="mt-1 text-xs text-rose-600">{{ $message }}</p> @enderror
+                            </div>
                         </div>
                     </div>
-                    <div>
-                        <div class="flex items-center gap-6">
-                            <label class="inline-flex items-center gap-2 text-sm text-slate-700 cursor-pointer">
+
+                    {{-- 4. Visibility & Promotion --}}
+                    <div class="rounded-2xl bg-white border border-slate-200 p-4 sm:p-5 space-y-3">
+                        <h4 class="text-xs font-extrabold uppercase tracking-wider text-[#092D55] border-b border-slate-100 pb-2">4. Visibility &amp; Promotion</h4>
+                        <div class="flex flex-wrap items-center gap-6">
+                            <label class="inline-flex items-center gap-2 text-sm font-medium text-slate-700 cursor-pointer">
                                 <input type="checkbox" wire:model="is_featured" class="rounded border-slate-300 text-[#FF7900]">
                                 <span>Featured Service <span class="text-xs text-slate-400">(max 6)</span></span>
                             </label>
-                            <label class="inline-flex items-center gap-2 text-sm text-slate-700 cursor-pointer">
+                            <label class="inline-flex items-center gap-2 text-sm font-medium text-slate-700 cursor-pointer">
                                 <input type="checkbox" wire:model="is_active" class="rounded border-slate-300 text-[#FF7900]">
                                 <span>Active</span>
                             </label>
                         </div>
                         @error('is_featured') <p class="mt-1 text-xs text-rose-600">{{ $message }}</p> @enderror
                     </div>
-                    <div class="pt-2 flex justify-end gap-3 border-t border-slate-100">
-                        <button type="button" wire:click="closeModals" class="rounded-xl border border-slate-300 px-4 py-2 text-sm cursor-pointer">Cancel</button>
-                        <button type="submit" class="rounded-xl bg-[#FF7900] px-4 py-2 text-sm font-semibold text-white cursor-pointer">Save Service</button>
+
+                    <div class="pt-2 flex justify-end gap-3">
+                        <button type="button" wire:click="closeModals" class="rounded-xl border border-slate-300 bg-white px-4 py-2 text-sm font-semibold text-slate-700 cursor-pointer">Cancel</button>
+                        <button type="submit" wire:loading.attr="disabled" class="rounded-xl bg-[#FF7900] hover:bg-[#e56d00] px-5 py-2 text-sm font-bold text-white cursor-pointer">Save Service</button>
                     </div>
                 </form>
             </div>

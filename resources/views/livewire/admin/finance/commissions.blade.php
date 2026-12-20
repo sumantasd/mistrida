@@ -9,7 +9,16 @@
     @can('commission.manage')
         <div class="bg-white rounded-xl border border-slate-200 p-5">
             <h3 class="text-sm font-semibold text-[#092D55] mb-3">Configure Commission Rule</h3>
-            <form wire:submit="saveRule" class="grid grid-cols-1 md:grid-cols-5 gap-3 items-end">
+            <form wire:submit="saveRule" class="grid grid-cols-1 md:grid-cols-6 gap-3 items-end">
+                <div>
+                    <label class="block text-xs font-medium text-slate-600 mb-1">Partner (Optional)</label>
+                    <select wire:model="partnerId" class="w-full rounded-lg border-slate-300 text-sm">
+                        <option value="">All Partners</option>
+                        @foreach ($partners as $pt)
+                            <option value="{{ $pt->id }}">{{ $pt->name }} ({{ $pt->phone }})</option>
+                        @endforeach
+                    </select>
+                </div>
                 <div>
                     <label class="block text-xs font-medium text-slate-600 mb-1">Category (Optional)</label>
                     <select wire:model="categoryId" class="w-full rounded-lg border-slate-300 text-sm">
@@ -48,12 +57,54 @@
         </div>
     @endcan
 
+    {{-- Rule Priority & Applicable Rule Lookup --}}
+    <div class="bg-[#F4F7FB] rounded-xl border border-slate-200 p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-3 text-xs">
+        <div>
+            <p class="font-bold text-[#092D55]">Resolution Priority: 1. Partner+Service &rarr; 2. Partner+Category &rarr; 3. Partner Global &rarr; 4. Service &rarr; 5. Category &rarr; 6. Global</p>
+        </div>
+        <div class="flex flex-wrap items-center gap-2">
+            <select wire:model.live="lookupPartnerId" class="rounded-lg border-slate-300 bg-white text-xs">
+                <option value="">Lookup Partner (Optional)</option>
+                @foreach ($partners as $pt)
+                    <option value="{{ $pt->id }}">{{ $pt->name }}</option>
+                @endforeach
+            </select>
+            <select wire:model.live="lookupServiceId" class="rounded-lg border-slate-300 bg-white text-xs">
+                <option value="">Lookup Service...</option>
+                @foreach ($services as $srv)
+                    <option value="{{ $srv->id }}">{{ $srv->name }}</option>
+                @endforeach
+            </select>
+            @if ($lookupServiceId !== '')
+                <span class="rounded-lg px-2.5 py-1 font-bold {{ $resolvedLookupRule ? 'bg-emerald-100 text-emerald-800' : 'bg-rose-100 text-rose-700' }}">
+                    @if ($resolvedLookupRule)
+                        Applies: {{ $resolvedLookupRule->commission_type === 'percentage' ? $resolvedLookupRule->commission_value.'%' : '₹'.$resolvedLookupRule->commission_value }} (Rule #{{ $resolvedLookupRule->id }})
+                    @else
+                        No Active Rule (Missing)
+                    @endif
+                </span>
+            @endif
+        </div>
+    </div>
+
     <div class="bg-white rounded-xl border border-slate-200 overflow-hidden">
+        <div class="p-4 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3">
+            <input type="search" wire:model.live.debounce.300ms="search" placeholder="Search Partner, Service, or Category..." class="w-full sm:w-72 rounded-lg border-slate-300 text-sm" />
+            <select wire:model.live="scopeFilter" class="rounded-lg border-slate-300 text-sm">
+                <option value="">All Scopes</option>
+                <option value="partner_service">P1: Partner + Service</option>
+                <option value="partner_category">P2: Partner + Category</option>
+                <option value="partner_global">P3: Partner Global</option>
+                <option value="service">P4: Service</option>
+                <option value="category">P5: Category</option>
+                <option value="global">P6: Global Default</option>
+            </select>
+        </div>
         <div class="overflow-x-auto">
             <table class="min-w-full divide-y divide-slate-200 text-sm">
                 <thead class="bg-slate-50 text-slate-600 font-semibold">
                     <tr>
-                        <th class="px-4 py-3 text-left">Scope</th>
+                        <th class="px-4 py-3 text-left">Priority &amp; Scope</th>
                         <th class="px-4 py-3 text-left">Type</th>
                         <th class="px-4 py-3 text-right">Value</th>
                         <th class="px-4 py-3 text-left">Status</th>
@@ -65,7 +116,21 @@
                     @forelse ($rules as $rule)
                         <tr>
                             <td class="px-4 py-3 font-medium text-[#092D55]">
-                                {{ $rule->service?->name ?? $rule->category?->name ?? 'Global Default' }}
+                                @php
+                                    $priorityBadge = match (true) {
+                                        $rule->partner_id && $rule->service_id => 'P1 Partner+Service',
+                                        $rule->partner_id && $rule->category_id => 'P2 Partner+Category',
+                                        (bool) $rule->partner_id => 'P3 Partner Global',
+                                        (bool) $rule->service_id => 'P4 Service',
+                                        (bool) $rule->category_id => 'P5 Category',
+                                        default => 'P6 Global',
+                                    };
+                                @endphp
+                                <span class="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-bold text-slate-700 mr-1">{{ $priorityBadge }}</span>
+                                @if ($rule->partner)
+                                    <span class="rounded bg-[#FFF1E6] px-1.5 py-0.5 text-[11px] font-bold text-[#FF6B00] mr-1">{{ $rule->partner->name }}</span>
+                                @endif
+                                {{ $rule->service?->name ?? $rule->category?->name ?? ($rule->partner ? 'Partner Override' : 'Global Default') }}
                             </td>
                             <td class="px-4 py-3 capitalize">{{ $rule->commission_type }}</td>
                             <td class="px-4 py-3 text-right font-semibold">

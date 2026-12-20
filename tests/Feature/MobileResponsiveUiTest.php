@@ -274,7 +274,7 @@ class MobileResponsiveUiTest extends TestCase
             ->get(route('customer.bookings.show', $booking))
             ->assertOk()
             ->assertSee('Booking Progress')
-            ->assertSee('In Progress');
+            ->assertSee('Work Started');
     }
 
     public function test_mobile_sticky_cta_bars_render_on_mistri_profile_and_booking_checkout(): void
@@ -319,6 +319,8 @@ class MobileResponsiveUiTest extends TestCase
             'price' => 249,
             'is_active' => true,
         ]);
+
+        $this->withSession(['website_location' => ['source' => 'manual', 'city' => 'Kolkata', 'city_name' => 'Kolkata', 'label' => 'Kolkata', 'in_coverage' => true]]);
 
         $this->get(route('website.mistris.show', ['mistriSlug' => $profile->provider_code, 'service' => $service->slug]))
             ->assertOk()
@@ -382,7 +384,8 @@ class MobileResponsiveUiTest extends TestCase
         ]);
 
         // Without offers, Special Offers section must be hidden; unpriced service must show "Pricing by Mistri"
-        $this->get(route('website.home'))
+        $this->withSession(['website_location' => ['source' => 'manual', 'city' => 'Kolkata', 'city_name' => 'Kolkata', 'label' => 'Kolkata', 'in_coverage' => true]])
+            ->get(route('website.home'))
             ->assertOk()
             ->assertSee('Popular Services')
             ->assertSee('Featured Services')

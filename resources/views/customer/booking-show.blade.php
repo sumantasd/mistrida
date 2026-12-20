@@ -27,25 +27,120 @@
             </div>
         @endif
 
+        @if (session('status'))
+            <div class="rounded-xl bg-emerald-50 border border-emerald-200 px-4 py-3 text-xs font-semibold text-emerald-800">
+                {{ session('status') }}
+            </div>
+        @endif
+        @if (session('error'))
+            <div class="rounded-xl bg-rose-50 border border-rose-200 px-4 py-3 text-xs font-semibold text-rose-800">
+                {{ session('error') }}
+            </div>
+        @endif
+
         @php
             $latestPayment = $booking->payments->sortByDesc('id')->first();
             $mistriAvatar = $booking->mistri?->mistriProfile?->avatarUrl() ?? \App\Support\MistriAvatar::url(null);
             $timelineSteps = [
-                'pending' => 'Booked',
-                'accepted' => 'Accepted',
-                'confirmed' => 'Confirmed',
-                'in_progress' => 'In Progress',
-                'completed' => 'Completed',
+                'pending' => 'Booking Submitted',
+                'confirmed' => 'Booking Confirmed',
+                'on_the_way' => 'Mistri is on the way',
+                'arrived' => 'Mistri has arrived',
+                'in_progress' => 'Work Started',
+                'awaiting_customer_verification' => 'Awaiting Customer Verification',
+                'completed' => 'Work Completed',
             ];
             $currentStatusValue = $booking->status?->value ?? 'pending';
+            $normalizedStepKey = $currentStatusValue === 'accepted' ? 'confirmed' : $currentStatusValue;
             $stepKeys = array_keys($timelineSteps);
-            $activeStepIndex = array_search($currentStatusValue, $stepKeys, true);
+            $activeStepIndex = array_search($normalizedStepKey, $stepKeys, true);
         @endphp
+
+        {{-- Start Job OTP Card (Visible ONLY to authenticated booking owner) --}}
+        @if (in_array($booking->status, [\App\Enums\BookingStatus::Confirmed, \App\Enums\BookingStatus::OnTheWay, \App\Enums\BookingStatus::Arrived], true))
+            <section class="rounded-2xl bg-white border-2 border-[#0A2540]/15 p-5 sm:p-6 shadow-xs space-y-3">
+                <div class="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                        <p class="text-[11px] font-extrabold uppercase tracking-wider text-emerald-700">Your Booking is Confirmed</p>
+                        <h2 class="text-base sm:text-lg font-extrabold text-[#0A2540] mt-0.5">Start Job Verification Code</h2>
+                    </div>
+                    <form method="POST" action="{{ route('customer.bookings.refresh-otp', $booking) }}">
+                        @csrf
+                        <input type="hidden" name="purpose" value="start_job">
+                        <button type="submit" class="rounded-xl border border-slate-200 bg-[#F8FAFC] hover:border-[#FF6B00] px-3 py-1.5 text-xs font-bold text-[#0A2540] cursor-pointer">
+                            Refresh Code
+                        </button>
+                    </form>
+                </div>
+
+                @if (! empty($startJobOtp['code']))
+                    <div class="rounded-2xl bg-[#0A2540] text-white px-5 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                        <div>
+                            <p class="text-[11px] uppercase tracking-wider text-slate-300 font-bold">6-Digit Start OTP</p>
+                            <p class="font-mono text-2xl sm:text-3xl font-extrabold tracking-[0.25em] text-[#FF6B00] mt-1">{{ $startJobOtp['code'] }}</p>
+                        </div>
+                        <p class="text-xs text-slate-200 max-w-xs leading-relaxed">
+                            Share this code with your Mistri only after they arrive and are ready to start the service.
+                        </p>
+                    </div>
+                @else
+                    <div class="rounded-xl bg-amber-50 border border-amber-200 px-4 py-3 text-xs text-amber-900">
+                        Your previous Start Job code expired or exceeded attempts. Click <strong>Refresh Code</strong> above to generate a new 6-digit code.
+                    </div>
+                @endif
+            </section>
+        @endif
+
+        {{-- Completion Verification OTP Card (Visible ONLY when Partner requests completion) --}}
+        @if ($booking->status === \App\Enums\BookingStatus::AwaitingCustomerVerification)
+            <section class="rounded-2xl bg-white border-2 border-[#FF6B00]/40 p-5 sm:p-6 shadow-xs space-y-3">
+                <div class="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                        <p class="text-[11px] font-extrabold uppercase tracking-wider text-[#FF6B00]">Mistri has requested job completion verification.</p>
+                        <h2 class="text-base sm:text-lg font-extrabold text-[#0A2540] mt-0.5">Completion Verification Code</h2>
+                    </div>
+                    <form method="POST" action="{{ route('customer.bookings.refresh-otp', $booking) }}">
+                        @csrf
+                        <input type="hidden" name="purpose" value="complete_job">
+                        <button type="submit" class="rounded-xl border border-slate-200 bg-[#F8FAFC] hover:border-[#FF6B00] px-3 py-1.5 text-xs font-bold text-[#0A2540] cursor-pointer">
+                            Refresh Code
+                        </button>
+                    </form>
+                </div>
+
+                @if (! empty($completionOtp['code']))
+                    <div class="rounded-2xl bg-[#FFF4E8] border border-[#FF6B00]/30 px-5 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                        <div>
+                            <p class="text-[11px] uppercase tracking-wider text-[#0A2540]/70 font-bold">6-Digit Completion OTP</p>
+                            <p class="font-mono text-2xl sm:text-3xl font-extrabold tracking-[0.25em] text-[#FF6B00] mt-1">{{ $completionOtp['code'] }}</p>
+                        </div>
+                        <p class="text-xs text-[#0A2540] max-w-xs leading-relaxed">
+                            Share this code with your Mistri only after checking that the service has been completed satisfactorily.
+                        </p>
+                    </div>
+                @else
+                    <div class="rounded-xl bg-amber-50 border border-amber-200 px-4 py-3 text-xs text-amber-900">
+                        Your Completion Verification Code expired or exceeded attempts. Click <strong>Refresh Code</strong> above to generate a new 6-digit code.
+                    </div>
+                @endif
+
+                <div class="flex flex-wrap items-center justify-between gap-2 pt-1 text-xs text-slate-600">
+                    <span>Not satisfied with the work? Do not share the code yet.</span>
+                    <a href="{{ route('website.contact') }}" class="font-bold text-[#FF6B00] hover:underline">Report a problem / Contact Support &rarr;</a>
+                </div>
+            </section>
+        @endif
+
+        @if ($booking->status === \App\Enums\BookingStatus::Completed)
+            <div id="review-section">
+                <livewire:customer.booking-review :booking="$booking" />
+            </div>
+        @endif
 
         @if($activeStepIndex !== false)
             <section class="bg-white rounded-2xl border border-slate-200 p-5 sm:p-6 shadow-xs">
                 <h2 class="text-sm font-extrabold text-[#0A2540] mb-4">Booking Progress</h2>
-                <div class="grid grid-cols-5 gap-2">
+                <div class="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-3">
                     @foreach($timelineSteps as $stepKey => $stepLabel)
                         @php
                             $idx = array_search($stepKey, $stepKeys, true);
@@ -72,7 +167,7 @@
                     <img src="{{ $mistriAvatar }}" alt="{{ $booking->mistri?->name }}" class="w-12 h-12 rounded-xl object-cover border border-slate-200 bg-[#F4F7FB] shrink-0">
                     <div>
                         <p class="text-sm font-bold text-[#092D55]">{{ $booking->mistri?->name }}</p>
-                        <p class="text-xs text-slate-500">Booking Status: <span class="font-bold text-[#FF7900]">{{ $booking->status?->label() }}</span></p>
+                        <p class="text-xs text-slate-500">Booking Status: <span class="font-bold text-[#FF7900]">{{ $booking->status?->customerLabel() }}</span></p>
                     </div>
                 </div>
                 <p class="text-xs text-slate-600">Scheduled: {{ $booking->scheduled_date?->format('d M Y') }} at {{ $booking->scheduled_time }}</p>

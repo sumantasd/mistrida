@@ -13,6 +13,8 @@ use App\Models\Service;
 use App\Models\ServiceCategory;
 use App\Services\Admin\WebsiteCmsService;
 use App\Services\Booking\AvailableMistriService;
+use App\Services\Location\CustomerLocationContext;
+use App\Services\Location\LocationResolutionService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Http;
@@ -261,7 +263,7 @@ class PublicWebsiteApiController extends Controller
         ]);
     }
 
-    public function reverseGeocode(Request $request): JsonResponse
+    public function reverseGeocode(Request $request, LocationResolutionService $resolver): JsonResponse
     {
         $validated = $request->validate([
             'latitude' => ['required', 'numeric', 'between:-90,90'],
@@ -270,6 +272,7 @@ class PublicWebsiteApiController extends Controller
 
         $lat = (float) $validated['latitude'];
         $lng = (float) $validated['longitude'];
+        $gps = $resolver->resolve($lat, $lng);
 
         try {
             $googleMaps = IntegrationSetting::query()
@@ -311,12 +314,21 @@ class PublicWebsiteApiController extends Controller
                         if ($label !== '') {
                             return response()->json([
                                 'success' => true,
-                                'message' => 'Location detected successfully.',
+                                'message' => $gps['in_coverage'] ? 'Location detected successfully.' : $gps['message'],
                                 'data' => [
-                                    'label' => $label,
-                                    'city' => $city,
+                                    'label' => $gps['in_coverage'] ? trim(implode(', ', array_filter([$gps['service_area_name'], $gps['city_name'] ?: $city]))) : $label,
+                                    'city' => $gps['city_name'] ?? $city,
                                     'state' => $state,
                                     'country' => $country,
+                                    'latitude' => $gps['latitude'],
+                                    'longitude' => $gps['longitude'],
+                                    'in_coverage' => $gps['in_coverage'],
+                                    'service_area_id' => $gps['service_area_id'],
+                                    'service_area_name' => $gps['service_area_name'],
+                                    'city_id' => $gps['city_id'],
+                                    'distance_km' => $gps['distance_km'],
+                                    'radius_km' => $gps['radius_km'],
+                                    'matched_areas' => $gps['matched_areas'],
                                 ],
                             ]);
                         }
@@ -337,6 +349,28 @@ class PublicWebsiteApiController extends Controller
                 ]);
 
             if (! $nominatimResponse->successful()) {
+                if ($gps['in_coverage']) {
+                    return response()->json([
+                        'success' => true,
+                        'message' => 'Location detected successfully.',
+                        'data' => [
+                            'label' => trim(implode(', ', array_filter([$gps['service_area_name'], $gps['city_name']]))),
+                            'city' => $gps['city_name'],
+                            'state' => null,
+                            'country' => null,
+                            'latitude' => $gps['latitude'],
+                            'longitude' => $gps['longitude'],
+                            'in_coverage' => true,
+                            'service_area_id' => $gps['service_area_id'],
+                            'service_area_name' => $gps['service_area_name'],
+                            'city_id' => $gps['city_id'],
+                            'distance_km' => $gps['distance_km'],
+                            'radius_km' => $gps['radius_km'],
+                            'matched_areas' => $gps['matched_areas'],
+                        ],
+                    ]);
+                }
+
                 return response()->json([
                     'success' => false,
                     'message' => 'Location lookup service is temporarily unavailable. Please select a city manually.',
@@ -363,7 +397,7 @@ class PublicWebsiteApiController extends Controller
                 $label = implode(', ', array_filter($parts));
             }
 
-            if ($label === '') {
+            if ($label === '' && ! $gps['in_coverage']) {
                 return response()->json([
                     'success' => false,
                     'message' => 'Could not resolve a city or area for your coordinates. Please select a city manually.',
@@ -372,15 +406,46 @@ class PublicWebsiteApiController extends Controller
 
             return response()->json([
                 'success' => true,
-                'message' => 'Location detected successfully.',
+                'message' => $gps['in_coverage'] ? 'Location detected successfully.' : $gps['message'],
                 'data' => [
-                    'label' => $label,
-                    'city' => $city,
+                    'label' => $gps['in_coverage'] ? ($label ?: trim(implode(', ', array_filter([$gps['service_area_name'], $gps['city_name']])))) : $label,
+                    'city' => $gps['city_name'] ?? $city,
                     'state' => $state,
                     'country' => $country,
+                    'latitude' => $gps['latitude'],
+                    'longitude' => $gps['longitude'],
+                    'in_coverage' => $gps['in_coverage'],
+                    'service_area_id' => $gps['service_area_id'],
+                    'service_area_name' => $gps['service_area_name'],
+                    'city_id' => $gps['city_id'],
+                    'distance_km' => $gps['distance_km'],
+                    'radius_km' => $gps['radius_km'],
+                    'matched_areas' => $gps['matched_areas'],
                 ],
             ]);
         } catch (Throwable) {
+            if ($gps['in_coverage']) {
+                return response()->json([
+                    'success' => true,
+                    'message' => 'Location detected successfully.',
+                    'data' => [
+                        'label' => trim(implode(', ', array_filter([$gps['service_area_name'], $gps['city_name']]))),
+                        'city' => $gps['city_name'],
+                        'state' => null,
+                        'country' => null,
+                        'latitude' => $gps['latitude'],
+                        'longitude' => $gps['longitude'],
+                        'in_coverage' => true,
+                        'service_area_id' => $gps['service_area_id'],
+                        'service_area_name' => $gps['service_area_name'],
+                        'city_id' => $gps['city_id'],
+                        'distance_km' => $gps['distance_km'],
+                        'radius_km' => $gps['radius_km'],
+                        'matched_areas' => $gps['matched_areas'],
+                    ],
+                ]);
+            }
+
             return response()->json([
                 'success' => false,
                 'message' => 'Location lookup service is temporarily unavailable. Please select a city manually.',
@@ -388,18 +453,35 @@ class PublicWebsiteApiController extends Controller
         }
     }
 
-    public function serviceMistris(Request $request, int $serviceId, AvailableMistriService $availableMistris): JsonResponse
+    public function serviceMistris(Request $request, int $serviceId, AvailableMistriService $availableMistris, CustomerLocationContext $location): JsonResponse
     {
         $service = Service::query()->with(['category', 'subcategory'])->findOrFail($serviceId);
+        $locationContext = $location->resolveFromRequest($request);
+
+        if (! $locationContext['in_coverage']) {
+            return response()->json([
+                'success' => true,
+                'in_coverage' => false,
+                'message' => $locationContext['message'] ?? LocationResolutionService::NO_COVERAGE_MESSAGE,
+                'data' => [],
+                'meta' => [
+                    'total' => 0,
+                    'current_page' => 1,
+                    'last_page' => 1,
+                ],
+            ]);
+        }
 
         $paginator = $availableMistris->paginateForService($service, [
-            'city' => $request->string('city')->trim()->toString() ?: null,
-            'service_area_id' => $request->integer('service_area_id') ?: null,
+            'city' => $locationContext['city_name'],
+            'city_id' => $locationContext['city_id'],
+            'service_area_id' => $locationContext['service_area_id'],
+            'enforce_location' => true,
             'min_rating' => $request->input('min_rating'),
             'min_experience' => $request->input('min_experience'),
             'sort' => $request->string('sort')->toString() ?: 'recommended',
-            'latitude' => $request->input('latitude'),
-            'longitude' => $request->input('longitude'),
+            'latitude' => $locationContext['latitude'],
+            'longitude' => $locationContext['longitude'],
         ], min(30, max(1, $request->integer('per_page', 12))));
 
         $items = $paginator->getCollection()->map(fn ($profile) => [

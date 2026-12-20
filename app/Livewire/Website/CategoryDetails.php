@@ -6,6 +6,7 @@ use App\Models\Service;
 use App\Models\ServiceCategory;
 use App\Services\Admin\ServiceCatalogService;
 use App\Services\Booking\AvailableMistriService;
+use App\Services\Location\CustomerLocationContext;
 use Illuminate\Contracts\View\View;
 use Illuminate\Support\Collection;
 use Livewire\Attributes\Url;
@@ -61,12 +62,19 @@ class CategoryDetails extends Component
         }
     }
 
-    public function render(ServiceCatalogService $catalog, AvailableMistriService $availableMistris): View
+    public function render(ServiceCatalogService $catalog, AvailableMistriService $availableMistris, CustomerLocationContext $location): View
     {
         $subcategories = $this->activeSubcategories();
         $activeSubcategory = $subcategories->firstWhere('id', $this->selectedSubcategoryId);
+        $locationContext = $location->resolveFromRequest(request());
 
-        $hasEligibleMistris = $catalog->countEligibleMistrisForCategory($this->category) > 0;
+        $hasEligibleMistris = $locationContext['in_coverage'] && $catalog->countEligibleMistrisForCategory(
+            $this->category,
+            cityFilter: $locationContext['city_name'],
+            serviceAreaId: $locationContext['service_area_id'],
+            cityId: $locationContext['city_id'],
+            enforceLocation: true,
+        ) > 0;
 
         $services = collect();
         $startingPrices = [];
@@ -87,7 +95,13 @@ class CategoryDetails extends Component
                 ->get();
 
             foreach ($services as $srv) {
-                $startingPrices[$srv->id] = $availableMistris->startingAtPriceForService($srv);
+                $startingPrices[$srv->id] = $availableMistris->startingAtPriceForService(
+                    $srv,
+                    cityFilter: $locationContext['city_name'],
+                    serviceAreaId: $locationContext['service_area_id'],
+                    cityId: $locationContext['city_id'],
+                    enforceLocation: true,
+                );
             }
         }
 

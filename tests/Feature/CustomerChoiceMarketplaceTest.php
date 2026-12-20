@@ -80,11 +80,13 @@ class CustomerChoiceMarketplaceTest extends TestCase
         $this->createMistri('Kiran Unavailable', '+919111100006', 'kiran@test.local', 'MD-UNA-06', MistriVerificationStatus::Verified, UserStatus::Active, false, $plumbing->id, $tapsSkill->id, $kolkataArea->id);
 
         // Path A (Homepage) & Path B (Category Page -> Service -> /services/{slug}/mistris)
-        $this->get('/')
+        $this->withSession(['website_location' => ['source' => 'manual', 'city' => 'Kolkata', 'city_name' => 'Kolkata', 'label' => 'Kolkata', 'in_coverage' => true]])
+            ->get('/')
             ->assertOk()
             ->assertSee('/services/wall-mixer-replacement/mistris');
 
-        $this->get('/services/plumbing-service')
+        $this->withSession(['website_location' => ['source' => 'manual', 'city' => 'Kolkata', 'city_name' => 'Kolkata', 'label' => 'Kolkata', 'in_coverage' => true]])
+            ->get('/services/plumbing-service')
             ->assertOk()
             ->assertSee('Plumbing Service')
             ->assertSee('/services/wall-mixer-replacement/mistris');
@@ -97,7 +99,8 @@ class CustomerChoiceMarketplaceTest extends TestCase
             ->assertDontSee('Suman Suspended')
             ->assertDontSee('Bikash WrongSkill')
             ->assertDontSee('Deepak OutOfArea')
-            ->assertDontSee('Kiran Unavailable');
+            ->assertSee('Kiran Unavailable')
+            ->assertSee('Currently Paused');
 
         // Public API endpoint returns the same strict eligibility
         $this->getJson("/api/v1/services/{$service->id}/mistris?city=Kolkata")

@@ -79,8 +79,21 @@ class ServiceCatalogService
     /**
      * Count verified, active, available Mistris with matching category/skill association and an active service area.
      */
-    public function countEligibleMistrisForCategory(ServiceCategory $category, ?string $cityFilter = null): int
-    {
+    public function countEligibleMistrisForCategory(
+        ServiceCategory $category,
+        ?string $cityFilter = null,
+        ?int $serviceAreaId = null,
+        ?int $cityId = null,
+        bool $enforceLocation = false,
+    ): int {
+        $hasLocationFilter = ($serviceAreaId !== null && $serviceAreaId > 0)
+            || ($cityId !== null && $cityId > 0)
+            || ($cityFilter !== null && trim($cityFilter) !== '');
+
+        if ($enforceLocation && ! $hasLocationFilter) {
+            return 0;
+        }
+
         $categoryIds = ServiceCategory::query()
             ->where('id', $category->id)
             ->orWhere('parent_id', $category->id)
@@ -90,11 +103,14 @@ class ServiceCatalogService
             ->where('verification_status', MistriVerificationStatus::Verified->value)
             ->where('is_available', true)
             ->whereHas('user', fn ($u) => $u->where('status', UserStatus::Active->value))
-            ->whereHas('serviceAreas', function ($sa) use ($cityFilter): void {
+            ->whereHas('serviceAreas', function ($sa) use ($cityFilter, $serviceAreaId, $cityId): void {
                 $sa->where('service_areas.is_active', true)
-                    ->whereHas('city', function ($c) use ($cityFilter): void {
+                    ->when($serviceAreaId !== null && $serviceAreaId > 0, fn ($q) => $q->where('service_areas.id', $serviceAreaId))
+                    ->whereHas('city', function ($c) use ($cityFilter, $cityId): void {
                         $c->where('cities.is_active', true);
-                        if ($cityFilter !== null && trim($cityFilter) !== '') {
+                        if ($cityId !== null && $cityId > 0) {
+                            $c->where('cities.id', $cityId);
+                        } elseif ($cityFilter !== null && trim($cityFilter) !== '') {
                             $cityName = trim(explode(',', $cityFilter)[0]);
                             $c->whereRaw('LOWER(cities.name) = ?', [strtolower($cityName)]);
                         }
@@ -774,17 +790,32 @@ class ServiceCatalogService
      *
      * @return Collection<int, ServiceCategory>
      */
-    public function eligibleHomepageCategories(?string $cityFilter = null): Collection
-    {
-        $applyEligibleMistriFilter = function ($m) use ($cityFilter): void {
+    public function eligibleHomepageCategories(
+        ?string $cityFilter = null,
+        ?int $serviceAreaId = null,
+        ?int $cityId = null,
+        bool $enforceLocation = false,
+    ): Collection {
+        $hasLocationFilter = ($serviceAreaId !== null && $serviceAreaId > 0)
+            || ($cityId !== null && $cityId > 0)
+            || ($cityFilter !== null && trim($cityFilter) !== '');
+
+        if ($enforceLocation && ! $hasLocationFilter) {
+            return collect();
+        }
+
+        $applyEligibleMistriFilter = function ($m) use ($cityFilter, $serviceAreaId, $cityId): void {
             $m->where('mistri_profiles.verification_status', MistriVerificationStatus::Verified->value)
                 ->where('mistri_profiles.is_available', true)
                 ->whereHas('user', fn ($u) => $u->where('status', UserStatus::Active->value))
-                ->whereHas('serviceAreas', function ($sa) use ($cityFilter): void {
+                ->whereHas('serviceAreas', function ($sa) use ($cityFilter, $serviceAreaId, $cityId): void {
                     $sa->where('service_areas.is_active', true)
-                        ->whereHas('city', function ($c) use ($cityFilter): void {
+                        ->when($serviceAreaId !== null && $serviceAreaId > 0, fn ($q) => $q->where('service_areas.id', $serviceAreaId))
+                        ->whereHas('city', function ($c) use ($cityFilter, $cityId): void {
                             $c->where('cities.is_active', true);
-                            if ($cityFilter !== null && trim($cityFilter) !== '') {
+                            if ($cityId !== null && $cityId > 0) {
+                                $c->where('cities.id', $cityId);
+                            } elseif ($cityFilter !== null && trim($cityFilter) !== '') {
                                 $cityName = trim(explode(',', $cityFilter)[0]);
                                 $c->whereRaw('LOWER(cities.name) = ?', [strtolower($cityName)]);
                             }

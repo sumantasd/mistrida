@@ -83,9 +83,9 @@ class ServiceAreas extends Component
             'cityId' => ['required', 'integer', 'exists:cities,id'],
             'name' => ['required', 'string', 'min:2', 'max:150'],
             'pincode' => ['nullable', 'string', 'max:12'],
-            'latitude' => ['nullable', 'numeric', 'between:-90,90'],
-            'longitude' => ['nullable', 'numeric', 'between:-180,180'],
-            'radiusKm' => ['required', 'numeric', 'min:1', 'max:100'],
+            'latitude' => ['nullable', 'required_with:longitude', 'numeric', 'between:-90,90'],
+            'longitude' => ['nullable', 'required_with:latitude', 'numeric', 'between:-180,180'],
+            'radiusKm' => ['required', 'numeric', 'gt:0', 'max:100'],
         ]);
 
         try {

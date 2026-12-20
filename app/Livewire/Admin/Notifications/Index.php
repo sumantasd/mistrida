@@ -5,16 +5,21 @@ namespace App\Livewire\Admin\Notifications;
 use App\Models\NotificationDeliveryLog;
 use App\Models\NotificationTemplate;
 use App\Models\User;
+use App\Models\UserDevice;
 use App\Services\Admin\NotificationManagementService;
+use App\Services\Notifications\FirebaseFcmService;
+use App\Services\Notifications\PartnerBookingNotificationService;
 use Illuminate\Contracts\View\View;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 use Livewire\Attributes\Url;
 use Livewire\Component;
+use Livewire\WithFileUploads;
 use Livewire\WithPagination;
 
 class Index extends Component
 {
+    use WithFileUploads;
     use WithPagination;
 
     #[Url(as: 'tab')]
@@ -55,27 +60,36 @@ class Index extends Component
     public bool $paymentConfirmedInApp = true;
     public bool $kycStatusInApp = true;
 
+    // Firebase FCM Settings
+    public bool $fcmEnabled = false;
+    public string $fcmProjectId = '';
+    public $fcmServiceAccountFile = null;
+    public string $fcmServiceAccountJson = '';
+    public bool $fcmConfirmReplace = false;
+    public string $fcmTestPartnerId = '';
+
     // Detail modal
     public ?NotificationDeliveryLog $selectedLog = null;
 
     public ?string $flashMessage = null;
     public ?string $errorMessage = null;
 
-    public function mount(NotificationManagementService $service): void
+    public function mount(NotificationManagementService $service, FirebaseFcmService $fcmService): void
     {
         abort_unless(auth()->user()?->can('notifications.view'), 403);
 
-        if (! in_array($this->activeTab, ['all', 'send', 'templates', 'logs', 'settings'], true)) {
+        if (! in_array($this->activeTab, ['all', 'send', 'templates', 'logs', 'settings', 'fcm'], true)) {
             $this->activeTab = 'all';
         }
 
         $this->idempotencyKey = Str::uuid()->toString();
         $this->loadEventSettings($service);
+        $this->loadFcmState($fcmService);
     }
 
     public function switchTab(string $tab): void
     {
-        $this->activeTab = in_array($tab, ['all', 'send', 'templates', 'logs', 'settings'], true) ? $tab : 'all';
+        $this->activeTab = in_array($tab, ['all', 'send', 'templates', 'logs', 'settings', 'fcm'], true) ? $tab : 'all';
         $this->resetMessages();
         $this->resetPage();
     }
@@ -240,6 +254,113 @@ class Index extends Component
         $this->flashMessage = 'Notification settings updated.';
     }
 
+    public function saveFcmConfig(FirebaseFcmService $fcmService): void
+    {
+        $this->resetMessages();
+        abort_unless(auth()->user()?->can('notifications.settings.manage'), 403);
+
+        try {
+            $json = $this->fcmServiceAccountJson;
+            if ($this->fcmServiceAccountFile !== null) {
+                $json = (string) file_get_contents($this->fcmServiceAccountFile->getRealPath());
+            }
+
+            $fcmService->saveConfiguration(
+                projectId: $this->fcmProjectId,
+                serviceAccountJson: $json,
+                actor: auth()->user(),
+                confirmReplace: $this->fcmConfirmReplace,
+                isEnabled: $this->fcmEnabled,
+            );
+
+            $this->fcmServiceAccountFile = null;
+            $this->fcmServiceAccountJson = '';
+            $this->fcmConfirmReplace = false;
+            $this->loadFcmState($fcmService);
+            $this->flashMessage = 'Firebase Cloud Messaging configuration saved securely.';
+        } catch (ValidationException $e) {
+            $this->errorMessage = collect($e->errors())->flatten()->first() ?? $e->getMessage();
+        }
+    }
+
+    public function toggleFcm(FirebaseFcmService $fcmService): void
+    {
+        $this->resetMessages();
+        abort_unless(auth()->user()?->can('notifications.settings.manage'), 403);
+
+        try {
+            $updated = $fcmService->toggleEnabled(! $fcmService->isEnabled(), auth()->user());
+            $this->loadFcmState($fcmService);
+            $this->flashMessage = 'Firebase Push Notifications '.($updated->is_enabled ? 'enabled.' : 'disabled.');
+        } catch (ValidationException $e) {
+            $this->errorMessage = collect($e->errors())->flatten()->first() ?? $e->getMessage();
+        }
+    }
+
+    public function testFcmConnection(FirebaseFcmService $fcmService): void
+    {
+        $this->resetMessages();
+        abort_unless(auth()->user()?->can('notifications.settings.manage'), 403);
+
+        try {
+            $res = $fcmService->testConnection(auth()->user());
+            if ($res['ok']) {
+                $this->flashMessage = $res['message'];
+            } else {
+                $this->errorMessage = $res['message'];
+            }
+        } catch (ValidationException $e) {
+            $this->errorMessage = collect($e->errors())->flatten()->first() ?? $e->getMessage();
+        }
+    }
+
+    public function sendFcmTestNotification(PartnerBookingNotificationService $deliveryService): void
+    {
+        $this->resetMessages();
+        abort_unless(auth()->user()?->can('notifications.send') || auth()->user()?->can('notifications.settings.manage'), 403);
+
+        if ($this->fcmTestPartnerId === '') {
+            $this->errorMessage = 'Select a Partner to send a test notification.';
+            return;
+        }
+
+        $partner = User::query()->role('mistri')->findOrFail((int) $this->fcmTestPartnerId);
+        $res = $deliveryService->sendTestNotification($partner, auth()->user());
+        $this->flashMessage = $res['message'];
+    }
+
+    public function toggleDeviceStatus(int $deviceId): void
+    {
+        $this->resetMessages();
+        abort_unless(auth()->user()?->can('notifications.settings.manage'), 403);
+
+        $device = UserDevice::query()->findOrFail($deviceId);
+        $next = ! $device->is_active;
+        $device->update([
+            'is_active' => $next,
+            'revoked_at' => $next ? null : now(),
+            'revocation_reason' => $next ? null : 'Disabled by Admin',
+        ]);
+
+        $this->flashMessage = 'Partner device token '.($next ? 'enabled.' : 'disabled.');
+    }
+
+    public function removeDeviceToken(int $deviceId): void
+    {
+        $this->resetMessages();
+        abort_unless(auth()->user()?->can('notifications.settings.manage'), 403);
+
+        UserDevice::query()->whereKey($deviceId)->delete();
+        $this->flashMessage = 'Partner device token removed.';
+    }
+
+    protected function loadFcmState(FirebaseFcmService $fcmService): void
+    {
+        $status = $fcmService->getPublicStatus();
+        $this->fcmEnabled = (bool) $status['is_enabled'];
+        $this->fcmProjectId = (string) $status['project_id'];
+    }
+
     /**
      * @return list<int>
      */
@@ -270,7 +391,7 @@ class Index extends Component
         $this->errorMessage = null;
     }
 
-    public function render(NotificationManagementService $service): View
+    public function render(NotificationManagementService $service, FirebaseFcmService $fcmService): View
     {
         return view('livewire.admin.notifications.index', [
             'logs' => $service->paginateDeliveryLogs([
@@ -284,6 +405,18 @@ class Index extends Component
             ]),
             'templates' => NotificationTemplate::query()->latest('id')->get(),
             'channels' => $service->getChannelAvailability(),
+            'fcmStatus' => $fcmService->getPublicStatus(),
+            'partnerDevices' => $this->activeTab === 'fcm'
+                ? UserDevice::query()
+                    ->with('user:id,name,phone')
+                    ->whereHas('user', fn ($q) => $q->role('mistri'))
+                    ->latest('id')
+                    ->limit(50)
+                    ->get()
+                : collect(),
+            'partnersList' => $this->activeTab === 'fcm'
+                ? User::query()->role('mistri')->orderBy('name')->limit(100)->get(['id', 'name', 'phone'])
+                : collect(),
             'recipients' => User::query()
                 ->whereHas('roles', fn ($q) => $q->whereIn('name', ['customer', 'mistri']))
                 ->with('roles:id,name')

@@ -60,7 +60,8 @@ class DemoMistriSeederTest extends TestCase
         $eligible = $catalog->eligibleHomepageCategories();
         $this->assertCount(14, $eligible);
 
-        $response = $this->get('/')->assertOk()
+        $response = $this->withSession(['website_location' => ['source' => 'manual', 'city' => 'Kolkata', 'city_name' => 'Kolkata', 'label' => 'Kolkata', 'in_coverage' => true]])
+            ->get('/')->assertOk()
             ->assertSee('cat-carousel-track')
             ->assertSee('cat-carousel-prev')
             ->assertSee('cat-carousel-next')
@@ -81,7 +82,8 @@ class DemoMistriSeederTest extends TestCase
         }
 
         // All Service Categories page (/services) shows all 14 eligible categories, breadcrumb, and support banner
-        $allCatsResponse = $this->get('/services')->assertOk()
+        $allCatsResponse = $this->withSession(['website_location' => ['source' => 'manual', 'city' => 'Kolkata', 'city_name' => 'Kolkata', 'label' => 'Kolkata', 'in_coverage' => true]])
+            ->get('/services')->assertOk()
             ->assertSee('All Service Categories')
             ->assertSee('Explore All Service')
             ->assertSee('Not sure what you need?')
@@ -93,6 +95,7 @@ class DemoMistriSeederTest extends TestCase
 
         // Dynamic search on /services matches both Main Category and Subcategory names
         Livewire::test(AllCategories::class)
+            ->set('city', 'Kolkata')
             ->set('search', 'Cockroach')
             ->assertSee('Pest Control Service')
             ->assertDontSee('Electrical Service')
@@ -143,8 +146,9 @@ class DemoMistriSeederTest extends TestCase
         Sanctum::actingAs($customer, ['customer']);
         $futureDate = now()->addDays(2)->toDateString();
 
+        $areaId = \App\Models\ServiceArea::query()->where('is_active', true)->value('id');
         // Eligible Mistri discovery returns Electrical Demo Mistris and excludes Plumbing Demo Mistris
-        $this->getJson("/api/v1/customer/services/{$elecService->id}/eligible-mistris")
+        $this->getJson("/api/v1/customer/services/{$elecService->id}/eligible-mistris?service_area_id={$areaId}")
             ->assertOk()
             ->assertSee($eligibleMistri->name)
             ->assertDontSee($wrongCatMistri->name);
@@ -163,6 +167,7 @@ class DemoMistriSeederTest extends TestCase
         $createRes = $this->postJson('/api/v1/customer/bookings', [
             'service_id' => $elecService->id,
             'mistri_id' => $eligibleMistri->id,
+            'service_area_id' => $eligibleMistri->mistriProfile->serviceAreas()->value('service_areas.id'),
             'scheduled_date' => $futureDate,
             'scheduled_time' => '11:00',
             'address_line' => 'Salt Lake Sector V, Kolkata',
@@ -182,7 +187,7 @@ class DemoMistriSeederTest extends TestCase
         $this->postJson("/api/v1/mistri/bookings/{$bookingId}/accept")
             ->assertOk();
 
-        $this->assertSame(BookingStatus::Accepted, Booking::findOrFail($bookingId)->status);
+        $this->assertSame(BookingStatus::Confirmed, Booking::findOrFail($bookingId)->status);
     }
 
     public function test_individual_category_details_page_works_dynamically_for_all_14_categories(): void
@@ -213,6 +218,11 @@ class DemoMistriSeederTest extends TestCase
             'base_price' => 1499.00,
             'is_active' => true,
         ]);
+
+        $kolkataCity = \App\Models\City::query()->whereRaw('LOWER(name) = ?', ['kolkata'])->first();
+        $viewer = User::factory()->create(['status' => 'active', 'preferred_city_id' => $kolkataCity?->id, 'preferred_location_label' => 'Kolkata']);
+        $viewer->assignRole('customer');
+        $this->actingAs($viewer);
 
         // Give Cook Mistri 1 a Mistri-specific price for Daily Home Cook, and leave Party Service without Mistri price
         Livewire::test(CategoryDetails::class, ['category' => $cook])

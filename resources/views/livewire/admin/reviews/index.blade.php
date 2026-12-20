@@ -197,15 +197,18 @@
 
                 @if (auth()->user()?->can('reviews.moderate') || auth()->user()?->can('reviews.manage'))
                     <div class="border-t border-slate-100 pt-3 space-y-2">
-                        <label class="block font-medium text-slate-600">Moderation Reason (Required for Reject / Flag)</label>
+                        <label class="block font-medium text-slate-600">Moderation Reason (Required for Hide / Reject / Flag)</label>
                         <input type="text" wire:model="moderationReason" placeholder="Enter reason..." class="w-full rounded-lg border-slate-300 text-xs" />
                         <div class="flex flex-wrap gap-2 pt-1">
-                            <button type="button" wire:click="moderate({{ $selectedReview->id }}, 'approve')" class="rounded-lg bg-emerald-600 text-white px-3 py-1.5 font-semibold cursor-pointer">Approve</button>
-                            <button type="button" wire:click="moderate({{ $selectedReview->id }}, 'reject')" class="rounded-lg bg-rose-600 text-white px-3 py-1.5 font-semibold cursor-pointer">Reject</button>
-                            <button type="button" wire:click="moderate({{ $selectedReview->id }}, 'flag')" class="rounded-lg bg-amber-600 text-white px-3 py-1.5 font-semibold cursor-pointer">Flag</button>
-                            @if (in_array($selectedReview->status, ['rejected', 'flagged'], true))
-                                <button type="button" wire:click="moderate({{ $selectedReview->id }}, 'restore')" class="rounded-lg bg-[#092D55] text-white px-3 py-1.5 font-semibold cursor-pointer">Restore to Pending</button>
+                            @if ($selectedReview->status !== 'approved')
+                                <button type="button" wire:click="moderate({{ $selectedReview->id }}, 'unhide')" class="rounded-lg bg-emerald-600 text-white px-3 py-1.5 font-semibold cursor-pointer">Unhide / Publish</button>
                             @endif
+                            @if ($selectedReview->status === 'approved')
+                                <button type="button" wire:click="moderate({{ $selectedReview->id }}, 'hide')" class="rounded-lg bg-rose-600 text-white px-3 py-1.5 font-semibold cursor-pointer">Hide Review</button>
+                            @else
+                                <button type="button" wire:click="moderate({{ $selectedReview->id }}, 'reject')" class="rounded-lg bg-rose-600 text-white px-3 py-1.5 font-semibold cursor-pointer">Reject</button>
+                            @endif
+                            <button type="button" wire:click="moderate({{ $selectedReview->id }}, 'flag')" class="rounded-lg bg-amber-600 text-white px-3 py-1.5 font-semibold cursor-pointer">Flag</button>
                         </div>
                     </div>
                 @endif

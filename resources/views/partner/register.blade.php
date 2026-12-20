@@ -1,7 +1,7 @@
-@extends('layouts.website')
+@extends('layouts.partner-guest')
+
+@section('title', 'Partner Registration | Mistri Da Partner Portal')
 
 @section('content')
-    <div class="bg-[#F8FAFC] border-t border-slate-100 py-8 sm:py-12 px-4">
-        <livewire:partner.register />
-    </div>
+    @include('partner.partials.auth-portal', ['initialTab' => 'register'])
 @endsection

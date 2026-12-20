@@ -139,6 +139,28 @@ class Gateway extends Component
         }
     }
 
+    public function toggleCustomerBookingOnline(GatewayConfigService $gatewayConfigService): void
+    {
+        $this->resetMessages();
+        abort_unless(auth()->user()?->can('payments.gateway.activate'), 403);
+
+        $next = ! $gatewayConfigService->isCustomerBookingOnlineEnabled();
+        $gatewayConfigService->setPaymentFeatureFlag('customer_booking_online_payment_enabled', $next, auth()->user());
+        $this->reloadState($gatewayConfigService);
+        $this->flashMessage = 'Customer Online Booking Payment '.($next ? 'enabled.' : 'disabled.');
+    }
+
+    public function toggleSubscriptionOnline(GatewayConfigService $gatewayConfigService): void
+    {
+        $this->resetMessages();
+        abort_unless(auth()->user()?->can('payments.gateway.activate'), 403);
+
+        $next = ! $gatewayConfigService->isSubscriptionOnlineEnabled();
+        $gatewayConfigService->setPaymentFeatureFlag('subscription_online_payment_enabled', $next, auth()->user());
+        $this->reloadState($gatewayConfigService);
+        $this->flashMessage = 'Subscription Online Payment '.($next ? 'enabled.' : 'disabled.');
+    }
+
     protected function reloadState(GatewayConfigService $gatewayConfigService): void
     {
         $this->providers = $gatewayConfigService->listProvidersPublic();

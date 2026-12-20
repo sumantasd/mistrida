@@ -4,6 +4,7 @@ namespace App\Services\Admin;
 
 use App\Enums\PaymentStatus;
 use App\Models\CustomerSubscription;
+use App\Models\PartnerSubscription;
 use App\Models\Payment;
 use App\Models\SubscriptionHistory;
 use App\Models\SubscriptionPlan;
@@ -17,7 +18,9 @@ use Illuminate\Validation\ValidationException;
 
 class SubscriptionService
 {
-    public const BILLING_INTERVALS = ['free', 'monthly', 'quarterly', 'yearly'];
+    public const BILLING_INTERVALS = ['free', 'custom', 'monthly', 'quarterly', 'yearly'];
+
+    public const USER_TYPES = ['customer', 'partner'];
 
     public const STATUSES = ['pending', 'active', 'expired', 'cancelled', 'failed'];
 
@@ -32,7 +35,14 @@ class SubscriptionService
      */
     public function paginatePlans(array $filters = [], int $perPage = 15): LengthAwarePaginator
     {
-        $query = SubscriptionPlan::query()->withCount('subscriptions')->orderBy('display_order')->orderBy('id');
+        $query = SubscriptionPlan::query()
+            ->withCount(['subscriptions', 'partnerSubscriptions'])
+            ->orderBy('display_order')
+            ->orderBy('id');
+
+        if (($userType = trim((string) ($filters['user_type'] ?? ''))) !== '' && in_array($userType, self::USER_TYPES, true)) {
+            $query->where('user_type', $userType);
+        }
 
         if (($search = trim((string) ($filters['search'] ?? ''))) !== '') {
             $query->where(function ($q) use ($search): void {
@@ -59,15 +69,21 @@ class SubscriptionService
     {
         $name = trim((string) $data['name']);
         $slug = Str::slug(trim((string) ($data['slug'] ?? $name)));
-        $interval = (string) ($data['billing_interval'] ?? 'monthly');
+        $userType = (string) ($data['user_type'] ?? ($plan?->user_type ?? 'customer'));
+        $interval = (string) ($data['billing_interval'] ?? 'custom');
         $isFreeDefault = (bool) ($data['is_free_default'] ?? false);
         $price = $isFreeDefault ? 0.00 : round((float) ($data['price'] ?? 0), 2);
         $durationDays = (int) ($data['duration_days'] ?? match ($interval) {
             'monthly' => 30,
             'quarterly' => 90,
             'yearly' => 365,
-            default => 36500,
+            'free' => 36500,
+            default => 30,
         });
+
+        if (! in_array($userType, self::USER_TYPES, true)) {
+            throw ValidationException::withMessages(['user_type' => 'Invalid plan user type.']);
+        }
 
         if (! in_array($interval, self::BILLING_INTERVALS, true)) {
             throw ValidationException::withMessages(['billing_interval' => 'Invalid billing interval.']);
@@ -99,10 +115,11 @@ class SubscriptionService
             $benefits = array_values(array_filter(array_map('trim', preg_split('/\r\n|\r|\n|,/', $benefits) ?: [])));
         }
 
-        return DB::transaction(function () use ($data, $actor, $plan, $name, $slug, $interval, $isFreeDefault, $price, $durationDays, $benefits): SubscriptionPlan {
+        return DB::transaction(function () use ($data, $actor, $plan, $name, $slug, $userType, $interval, $isFreeDefault, $price, $durationDays, $benefits): SubscriptionPlan {
             if ($isFreeDefault) {
                 SubscriptionPlan::query()
                     ->when($plan !== null, fn ($q) => $q->whereKeyNot($plan->id))
+                    ->where('user_type', $userType)
                     ->where('is_free_default', true)
                     ->update(['is_free_default' => false]);
             }
@@ -110,6 +127,7 @@ class SubscriptionService
             $payload = [
                 'name' => $name,
                 'slug' => $slug,
+                'user_type' => $userType,
                 'description' => isset($data['description']) ? trim((string) $data['description']) : null,
                 'billing_interval' => $interval,
                 'price' => $price,
@@ -119,7 +137,12 @@ class SubscriptionService
                 'exclusive_offers' => (bool) ($data['exclusive_offers'] ?? false),
                 'special_support' => (bool) ($data['special_support'] ?? false),
                 'booking_priority' => (bool) ($data['booking_priority'] ?? false),
+                'featured_badge' => $userType === 'partner' && (bool) ($data['featured_badge'] ?? false),
+                'premium_badge' => $userType === 'partner' && (bool) ($data['premium_badge'] ?? false),
+                'profile_visibility_boost' => $userType === 'partner' && (bool) ($data['profile_visibility_boost'] ?? false),
+                'search_priority' => $userType === 'partner' && (bool) ($data['search_priority'] ?? false),
                 'is_free_default' => $isFreeDefault,
+                'is_featured_plan' => (bool) ($data['is_featured_plan'] ?? false),
                 'is_active' => (bool) ($data['is_active'] ?? true),
                 'display_order' => max(0, (int) ($data['display_order'] ?? 0)),
             ];
@@ -170,9 +193,11 @@ class SubscriptionService
             throw ValidationException::withMessages(['plan' => 'The default Free plan cannot be deleted.']);
         }
 
-        $hasSubscriptions = CustomerSubscription::query()->where('plan_id', $plan->id)->exists();
+        $hasSubscriptions = CustomerSubscription::query()->where('plan_id', $plan->id)->exists()
+            || PartnerSubscription::query()->where('plan_id', $plan->id)->exists();
         $hasPayments = Payment::query()
             ->whereHas('customerSubscription', fn ($q) => $q->where('plan_id', $plan->id))
+            ->orWhereHas('partnerSubscription', fn ($q) => $q->where('plan_id', $plan->id))
             ->exists();
 
         if ($hasSubscriptions || $hasPayments) {
@@ -188,7 +213,10 @@ class SubscriptionService
 
     public function ensureFreeDefaultPlan(): SubscriptionPlan
     {
-        $free = SubscriptionPlan::query()->where('is_free_default', true)->first();
+        $free = SubscriptionPlan::query()
+            ->where('user_type', 'customer')
+            ->where('is_free_default', true)
+            ->first();
         if ($free) {
             return $free;
         }
@@ -196,6 +224,7 @@ class SubscriptionService
         return SubscriptionPlan::query()->create([
             'name' => 'Free',
             'slug' => 'free',
+            'user_type' => 'customer',
             'description' => 'Standard Mistri Da customer membership with access to verified Mistris.',
             'billing_interval' => 'free',
             'price' => 0.00,
@@ -323,6 +352,10 @@ class SubscriptionService
 
         if (! $plan->is_active) {
             throw ValidationException::withMessages(['plan_id' => 'Selected subscription plan is not active.']);
+        }
+
+        if ($plan->user_type !== 'customer') {
+            throw ValidationException::withMessages(['plan_id' => 'Selected plan is not available for customers.']);
         }
 
         if ($plan->is_free_default || (float) $plan->price <= 0) {
@@ -637,6 +670,19 @@ class SubscriptionService
             }
         }
 
+        $expiredPartnerCandidates = PartnerSubscription::query()
+            ->where('status', 'active')
+            ->whereNotNull('ends_at')
+            ->where('ends_at', '<=', now())
+            ->pluck('id');
+
+        foreach ($expiredPartnerCandidates as $id) {
+            $pSub = PartnerSubscription::query()->with(['plan', 'partner'])->find($id);
+            if ($pSub && $this->expireSinglePartnerSubscription($pSub)) {
+                $expiredCount++;
+            }
+        }
+
         $reminderDays = max(1, (int) $this->getSettings()['expiry_reminder_days']);
         $windowEnd = now()->addDays($reminderDays);
 
@@ -752,10 +798,18 @@ class SubscriptionService
         return [
             'total_plans' => SubscriptionPlan::query()->count(),
             'active_plans' => SubscriptionPlan::query()->where('is_active', true)->count(),
+            'customer_plans' => SubscriptionPlan::query()->where('user_type', 'customer')->count(),
+            'partner_plans' => SubscriptionPlan::query()->where('user_type', 'partner')->count(),
             'total_subscriptions' => CustomerSubscription::query()->count(),
             'active_premium' => CustomerSubscription::query()
                 ->where('status', 'active')
                 ->where('billing_interval_snapshot', '!=', 'free')
+                ->count(),
+            'active_partner_subscriptions' => PartnerSubscription::query()
+                ->where('status', 'active')
+                ->where(function ($q): void {
+                    $q->whereNull('ends_at')->orWhere('ends_at', '>', now());
+                })
                 ->count(),
             'expiring_soon' => CustomerSubscription::query()
                 ->where('status', 'active')
@@ -763,9 +817,25 @@ class SubscriptionService
                 ->whereNotNull('ends_at')
                 ->whereBetween('ends_at', [now(), now()->addDays($days)])
                 ->count(),
+            'partner_expiring_soon' => PartnerSubscription::query()
+                ->where('status', 'active')
+                ->whereNotNull('ends_at')
+                ->whereBetween('ends_at', [now(), now()->addDays($days)])
+                ->count(),
             'expired_count' => CustomerSubscription::query()->where('status', 'expired')->count(),
+            'partner_expired_count' => PartnerSubscription::query()->where('status', 'expired')->count(),
             'subscription_revenue' => (float) Payment::query()
                 ->where('payment_purpose', 'subscription')
+                ->where('status', PaymentStatus::Paid->value)
+                ->sum('amount'),
+            'customer_subscription_revenue' => (float) Payment::query()
+                ->where('payment_purpose', 'subscription')
+                ->whereNotNull('customer_subscription_id')
+                ->where('status', PaymentStatus::Paid->value)
+                ->sum('amount'),
+            'partner_subscription_revenue' => (float) Payment::query()
+                ->where('payment_purpose', 'subscription')
+                ->whereNotNull('partner_subscription_id')
                 ->where('status', PaymentStatus::Paid->value)
                 ->sum('amount'),
         ];
@@ -866,5 +936,377 @@ class SubscriptionService
         } while (CustomerSubscription::query()->where('subscription_number', $number)->exists());
 
         return $number;
+    }
+
+    protected function generatePartnerSubscriptionNumber(): string
+    {
+        do {
+            $number = 'PSUB-'.now()->format('Ymd').'-'.strtoupper(Str::random(6));
+        } while (PartnerSubscription::query()->where('subscription_number', $number)->exists());
+
+        return $number;
+    }
+
+    public function getPartnerPlans()
+    {
+        return SubscriptionPlan::query()
+            ->forPartner()
+            ->where('is_active', true)
+            ->orderBy('display_order')
+            ->orderBy('id')
+            ->get();
+    }
+
+    public function getCurrentPartnerSubscription(User $partner): ?PartnerSubscription
+    {
+        $active = PartnerSubscription::query()
+            ->with('plan')
+            ->where('partner_id', $partner->id)
+            ->where('status', 'active')
+            ->latest('ends_at')
+            ->latest('id')
+            ->first();
+
+        if ($active && $active->ends_at !== null && $active->ends_at->isPast()) {
+            $this->expireSinglePartnerSubscription($active);
+            $active = null;
+        }
+
+        return $active;
+    }
+
+    /**
+     * @param  array<string, mixed>  $context
+     * @return array<string, mixed>
+     */
+    public function initiatePartnerPurchase(User $partner, SubscriptionPlan $plan, array $context = [], ?PartnerSubscription $renewedFrom = null): array
+    {
+        if (! (bool) $this->getSettings()['enabled']) {
+            throw ValidationException::withMessages(['subscription' => 'Subscriptions are currently disabled by administrator.']);
+        }
+
+        if (! $plan->is_active || $plan->user_type !== 'partner') {
+            throw ValidationException::withMessages(['plan_id' => 'Selected subscription plan is not available for partners.']);
+        }
+
+        if ($plan->is_free_default || (float) $plan->price <= 0) {
+            return [
+                'subscription' => $this->activateFreePartnerPlan($partner, $plan, $renewedFrom),
+                'payment' => null,
+                'checkout' => null,
+            ];
+        }
+
+        $subscription = DB::transaction(function () use ($partner, $plan, $renewedFrom): PartnerSubscription {
+            return PartnerSubscription::query()->create([
+                'subscription_number' => $this->generatePartnerSubscriptionNumber(),
+                'partner_id' => $partner->id,
+                'plan_id' => $plan->id,
+                'status' => 'pending',
+                'price_snapshot' => $plan->price,
+                'billing_interval_snapshot' => $plan->billing_interval,
+                'duration_days_snapshot' => $plan->duration_days,
+                'featured_badge_snapshot' => (bool) $plan->featured_badge,
+                'premium_badge_snapshot' => (bool) $plan->premium_badge,
+                'profile_visibility_boost_snapshot' => (bool) $plan->profile_visibility_boost,
+                'search_priority_snapshot' => (bool) $plan->search_priority,
+                'booking_priority_snapshot' => (bool) $plan->booking_priority,
+                'activation_source' => $renewedFrom ? 'manual_renewal' : 'online_payment',
+                'renewed_from_id' => $renewedFrom?->id,
+            ]);
+        });
+
+        try {
+            $result = app(OnlinePaymentService::class)->initiatePartnerSubscriptionPayment($subscription, $partner, $context);
+        } catch (\Throwable $e) {
+            $subscription->update(['status' => 'failed', 'metadata' => ['failure_reason' => $e->getMessage()]]);
+            throw $e;
+        }
+
+        return [
+            'subscription' => $subscription->fresh('plan'),
+            'payment' => $result['payment'],
+            'checkout' => $result['checkout'],
+        ];
+    }
+
+    protected function activateFreePartnerPlan(User $partner, SubscriptionPlan $plan, ?PartnerSubscription $renewedFrom = null): PartnerSubscription
+    {
+        return DB::transaction(function () use ($partner, $plan, $renewedFrom): PartnerSubscription {
+            PartnerSubscription::query()
+                ->where('partner_id', $partner->id)
+                ->where('status', 'active')
+                ->update([
+                    'status' => 'expired',
+                    'expired_at' => now(),
+                ]);
+
+            $startsAt = now();
+            $endsAt = $startsAt->copy()->addDays(max(1, (int) $plan->duration_days));
+
+            $sub = PartnerSubscription::query()->create([
+                'subscription_number' => $this->generatePartnerSubscriptionNumber(),
+                'partner_id' => $partner->id,
+                'plan_id' => $plan->id,
+                'status' => 'active',
+                'price_snapshot' => 0,
+                'billing_interval_snapshot' => $plan->billing_interval,
+                'duration_days_snapshot' => $plan->duration_days,
+                'featured_badge_snapshot' => (bool) $plan->featured_badge,
+                'premium_badge_snapshot' => (bool) $plan->premium_badge,
+                'profile_visibility_boost_snapshot' => (bool) $plan->profile_visibility_boost,
+                'search_priority_snapshot' => (bool) $plan->search_priority,
+                'booking_priority_snapshot' => (bool) $plan->booking_priority,
+                'activation_source' => 'free_plan',
+                'starts_at' => $startsAt,
+                'ends_at' => $endsAt,
+                'renewed_from_id' => $renewedFrom?->id,
+            ]);
+
+            $this->activityLogger->log('partner_subscription.activated', "Partner #{$partner->id} activated free plan '{$plan->name}'", $partner, $sub);
+
+            return $sub->fresh('plan');
+        });
+    }
+
+    public function activatePartnerFromPayment(Payment $payment, ?User $actor = null): PartnerSubscription
+    {
+        return DB::transaction(function () use ($payment, $actor): PartnerSubscription {
+            $lockedSub = PartnerSubscription::query()
+                ->with('plan')
+                ->whereKey($payment->partner_subscription_id)
+                ->lockForUpdate()
+                ->firstOrFail();
+
+            if ($lockedSub->status === 'active') {
+                return $lockedSub;
+            }
+
+            $existingActive = PartnerSubscription::query()
+                ->where('partner_id', $lockedSub->partner_id)
+                ->where('status', 'active')
+                ->whereKeyNot($lockedSub->id)
+                ->lockForUpdate()
+                ->orderByDesc('ends_at')
+                ->get();
+
+            $now = now();
+            $startsAt = $now;
+
+            foreach ($existingActive as $active) {
+                if ($active->ends_at !== null && $active->ends_at->isFuture()) {
+                    if ($active->ends_at->greaterThan($startsAt)) {
+                        $startsAt = $active->ends_at->copy();
+                    }
+                    $active->update([
+                        'status' => 'expired',
+                        'expired_at' => $now,
+                    ]);
+                } else {
+                    $active->update([
+                        'status' => 'expired',
+                        'expired_at' => $now,
+                    ]);
+                }
+            }
+
+            $endsAt = $startsAt->copy()->addDays(max(1, (int) $lockedSub->duration_days_snapshot));
+
+            $lockedSub->update([
+                'status' => 'active',
+                'starts_at' => $now,
+                'ends_at' => $endsAt,
+                'activated_by' => $actor?->id ?? $lockedSub->partner_id,
+            ]);
+
+            $this->notifyCustomer(
+                $lockedSub->partner_id,
+                'Partner Subscription Activated',
+                "Your {$lockedSub->plan?->name} partner plan ({$lockedSub->subscription_number}) is active until {$endsAt->timezone('Asia/Kolkata')->format('d M Y')}.",
+                "psub:{$lockedSub->id}:activated",
+                $actor
+            );
+
+            $this->activityLogger->log('partner_subscription.activated', "Activated partner subscription {$lockedSub->subscription_number}", $actor, $lockedSub);
+
+            return $lockedSub->fresh(['plan', 'partner']);
+        });
+    }
+
+    public function markPartnerPaymentFailed(Payment $payment, ?User $actor = null, string $reason = 'Online payment failed'): void
+    {
+        if (! $payment->partner_subscription_id) {
+            return;
+        }
+
+        $sub = PartnerSubscription::query()->find($payment->partner_subscription_id);
+        if (! $sub || $sub->status !== 'pending') {
+            return;
+        }
+
+        $sub->update([
+            'status' => 'failed',
+            'metadata' => array_merge($sub->metadata ?? [], ['failure_reason' => $reason]),
+        ]);
+
+        $this->activityLogger->log('partner_subscription.payment_failed', "Partner subscription {$sub->subscription_number} payment failed: {$reason}", $actor, $sub);
+    }
+
+    public function manualActivatePartner(User $partner, SubscriptionPlan $plan, User $admin, string $reason): PartnerSubscription
+    {
+        $reason = trim($reason);
+        if ($reason === '') {
+            throw ValidationException::withMessages(['reason' => 'Manual activation reason is required.']);
+        }
+
+        if ($plan->user_type !== 'partner') {
+            throw ValidationException::withMessages(['plan_id' => 'Selected plan must be a Partner plan.']);
+        }
+
+        return DB::transaction(function () use ($partner, $plan, $admin, $reason): PartnerSubscription {
+            PartnerSubscription::query()
+                ->where('partner_id', $partner->id)
+                ->where('status', 'active')
+                ->update([
+                    'status' => 'expired',
+                    'expired_at' => now(),
+                ]);
+
+            $startsAt = now();
+            $endsAt = $startsAt->copy()->addDays(max(1, (int) $plan->duration_days));
+
+            $sub = PartnerSubscription::query()->create([
+                'subscription_number' => $this->generatePartnerSubscriptionNumber(),
+                'partner_id' => $partner->id,
+                'plan_id' => $plan->id,
+                'status' => 'active',
+                'price_snapshot' => $plan->price,
+                'billing_interval_snapshot' => $plan->billing_interval,
+                'duration_days_snapshot' => $plan->duration_days,
+                'featured_badge_snapshot' => (bool) $plan->featured_badge,
+                'premium_badge_snapshot' => (bool) $plan->premium_badge,
+                'profile_visibility_boost_snapshot' => (bool) $plan->profile_visibility_boost,
+                'search_priority_snapshot' => (bool) $plan->search_priority,
+                'booking_priority_snapshot' => (bool) $plan->booking_priority,
+                'activation_source' => 'admin_manual',
+                'manual_reason' => $reason,
+                'activated_by' => $admin->id,
+                'starts_at' => $startsAt,
+                'ends_at' => $endsAt,
+            ]);
+
+            $this->notifyCustomer(
+                $partner->id,
+                'Partner Subscription Activated by Admin',
+                "Admin activated {$plan->name} ({$sub->subscription_number}) for your partner account until {$endsAt->timezone('Asia/Kolkata')->format('d M Y')}.",
+                "psub:{$sub->id}:manual_activate",
+                $admin
+            );
+
+            $this->activityLogger->log('partner_subscription.manual_activated', "Manually activated {$plan->name} for partner #{$partner->id}", $admin, $sub, ['reason' => $reason]);
+
+            return $sub->fresh(['plan', 'partner']);
+        });
+    }
+
+    public function manualDeactivatePartner(PartnerSubscription $subscription, User $admin, string $reason): PartnerSubscription
+    {
+        $reason = trim($reason);
+        if ($reason === '') {
+            throw ValidationException::withMessages(['reason' => 'Deactivation reason is required.']);
+        }
+
+        return DB::transaction(function () use ($subscription, $admin, $reason): PartnerSubscription {
+            $locked = PartnerSubscription::query()->whereKey($subscription->id)->lockForUpdate()->firstOrFail();
+
+            if ($locked->status !== 'active') {
+                throw ValidationException::withMessages(['subscription' => 'Only active partner subscriptions can be deactivated.']);
+            }
+
+            $locked->update([
+                'status' => 'cancelled',
+                'deactivated_by' => $admin->id,
+                'deactivated_at' => now(),
+                'deactivation_reason' => $reason,
+            ]);
+
+            $this->notifyCustomer(
+                $locked->partner_id,
+                'Partner Subscription Deactivated',
+                "Your partner subscription ({$locked->subscription_number}) was deactivated by Admin. Reason: {$reason}",
+                "psub:{$locked->id}:manual_deactivate",
+                $admin
+            );
+
+            $this->activityLogger->log('partner_subscription.manual_deactivated', "Manually deactivated partner subscription {$locked->subscription_number}", $admin, $locked, ['reason' => $reason]);
+
+            return $locked->fresh(['plan', 'partner']);
+        });
+    }
+
+    public function expireSinglePartnerSubscription(PartnerSubscription $subscription): bool
+    {
+        return DB::transaction(function () use ($subscription): bool {
+            $locked = PartnerSubscription::query()->whereKey($subscription->id)->lockForUpdate()->firstOrFail();
+            if ($locked->status !== 'active') {
+                return false;
+            }
+
+            $locked->update([
+                'status' => 'expired',
+                'expired_at' => now(),
+            ]);
+
+            $this->notifyCustomer(
+                $locked->partner_id,
+                'Partner Subscription Expired',
+                "Your partner subscription ({$locked->subscription_number}) has expired. Renew your plan to keep Featured/Premium benefits.",
+                "psub:{$locked->id}:expired"
+            );
+
+            return true;
+        });
+    }
+
+    /**
+     * @param  array<string, mixed>  $filters
+     */
+    public function paginatePartnerSubscriptions(array $filters = [], int $perPage = 15): LengthAwarePaginator
+    {
+        $query = PartnerSubscription::query()
+            ->with(['partner:id,name,phone,email', 'plan:id,name,slug,billing_interval,price,duration_days', 'activatedBy:id,name'])
+            ->latest('id');
+
+        if (($search = trim((string) ($filters['search'] ?? ''))) !== '') {
+            $query->where(function ($q) use ($search): void {
+                $q->where('subscription_number', 'like', "%{$search}%")
+                    ->orWhereHas('partner', fn ($u) => $u->where('name', 'like', "%{$search}%")->orWhere('phone', 'like', "%{$search}%"));
+            });
+        }
+
+        if (($status = trim((string) ($filters['status'] ?? ''))) !== '') {
+            $query->where('status', $status);
+        }
+
+        if (! empty($filters['plan_id'])) {
+            $query->where('plan_id', (int) $filters['plan_id']);
+        }
+
+        if (! empty($filters['expiring_soon'])) {
+            $days = max(1, (int) $this->getSettings()['expiry_reminder_days']);
+            $query->where('status', 'active')
+                ->whereNotNull('ends_at')
+                ->whereBetween('ends_at', [now(), now()->addDays($days)]);
+        }
+
+        if (! empty($filters['date_from'])) {
+            $query->whereDate('created_at', '>=', (string) $filters['date_from']);
+        }
+
+        if (! empty($filters['date_to'])) {
+            $query->whereDate('created_at', '<=', (string) $filters['date_to']);
+        }
+
+        return $query->paginate($perPage);
     }
 }

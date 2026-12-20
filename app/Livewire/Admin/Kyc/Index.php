@@ -20,6 +20,9 @@ class Index extends Component
     #[Url(as: 'status')]
     public string $statusFilter = '';
 
+    #[Url(as: 'application')]
+    public string $applicationFilter = '';
+
     public function mount(KycManagementService $service): void
     {
         $service->authorizeActor($this->actor());
@@ -35,6 +38,11 @@ class Index extends Component
         $this->resetPage();
     }
 
+    public function updatingApplicationFilter(): void
+    {
+        $this->resetPage();
+    }
+
     public function render(KycManagementService $service): View
     {
         return view('livewire.admin.kyc.index', [
@@ -43,6 +51,7 @@ class Index extends Component
                 search: $this->search,
                 statusFilter: $this->statusFilter,
                 perPage: 10,
+                applicationFilter: $this->applicationFilter,
             ),
             'statuses' => MistriVerificationStatus::cases(),
         ]);

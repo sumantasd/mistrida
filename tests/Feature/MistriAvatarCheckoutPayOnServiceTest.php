@@ -61,6 +61,8 @@ class MistriAvatarCheckoutPayOnServiceTest extends TestCase
         $this->assertStringEndsWith(MistriAvatar::FEMALE_PATH, $female->mistriProfile->avatarUrl());
         $this->assertStringEndsWith(MistriAvatar::NEUTRAL_PATH, $neutral->mistriProfile->avatarUrl());
 
+        $this->withSession(['website_location' => ['source' => 'manual', 'city' => 'Kolkata', 'city_name' => 'Kolkata', 'label' => 'Kolkata', 'in_coverage' => true]]);
+
         $this->get('/services/switchboard-service/mistris')
             ->assertOk()
             ->assertSee(MistriAvatar::MALE_PATH)
@@ -104,7 +106,8 @@ class MistriAvatarCheckoutPayOnServiceTest extends TestCase
         $newMistri->mistriProfile->update(['avg_rating' => 0, 'total_reviews' => 0, 'experience_years' => 2, 'total_jobs_completed' => 0]);
         MistriServicePrice::create(['mistri_profile_id' => $newMistri->mistriProfile->id, 'service_id' => $service->id, 'price' => 700.00, 'is_active' => true]);
 
-        $this->get('/services/washing-machine-service/mistris')
+        $this->withSession(['website_location' => ['source' => 'manual', 'city' => 'Kolkata', 'city_name' => 'Kolkata', 'label' => 'Kolkata', 'in_coverage' => true]])
+            ->get('/services/washing-machine-service/mistris')
             ->assertOk()
             ->assertSee('Available Professionals for Washing Machine Service')
             ->assertSee('Starting at')
@@ -123,14 +126,17 @@ class MistriAvatarCheckoutPayOnServiceTest extends TestCase
             ->assertDontSee('+919777700002');
 
         Livewire::test(AvailableMistris::class, ['service' => $service])
+            ->set('city', 'Kolkata')
             ->set('minRating', '3.0')
             ->assertSee('Rahul Das')
             ->assertDontSee('Priya Sarkar')
             ->call('clearFilters')
+            ->set('city', 'Kolkata')
             ->set('minExperience', '5')
             ->assertSee('Rahul Das')
             ->assertDontSee('Priya Sarkar')
             ->call('clearFilters')
+            ->set('city', 'Kolkata')
             ->set('sort', 'lowest_price')
             ->assertSee('Rahul Das')
             ->set('sort', 'highest_price')
@@ -224,16 +230,13 @@ class MistriAvatarCheckoutPayOnServiceTest extends TestCase
             ->call('collectPayOnService', $booking->id)
             ->assertForbidden();
 
-        // Assigned Mistri accepts -> Customer confirms -> Mistri starts -> completes -> marks Pay on Service collected
+        // Assigned Mistri accepts (auto-confirms) -> Mistri starts -> completes -> marks Pay on Service collected
         Livewire::actingAs($mistri)
             ->test(MistriDashboard::class)
             ->call('acceptBooking', $booking->id)
             ->assertHasNoErrors();
 
-        Livewire::actingAs($customer)
-            ->test(CustomerDashboard::class)
-            ->call('confirmBooking', $booking->id)
-            ->assertHasNoErrors();
+        $this->assertSame(BookingStatus::Confirmed, $booking->fresh()->status);
 
         Livewire::actingAs($mistri)
             ->test(MistriDashboard::class)

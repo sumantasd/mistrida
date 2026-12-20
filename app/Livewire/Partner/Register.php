@@ -20,12 +20,15 @@ use App\Models\User;
 use App\Services\Admin\ActivityLogger;
 use App\Services\Admin\KycManagementService;
 use App\Services\Admin\MistriOperationsService;
+use App\Services\Admin\SystemSettingsService;
 use App\Services\Otp\OtpService;
+use App\Services\Partner\PartnerOnboardingService;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
+use Illuminate\Validation\Rules\Password;
 use Illuminate\View\View;
 use Livewire\Component;
 use Livewire\WithFileUploads;
@@ -37,13 +40,15 @@ class Register extends Component
 
     public int $step = 1;
 
-    // Step 1: Account & OTP
+    // Step 1: Account & OTP / Password
     public string $phone = '';
     public string $otp = '';
     public bool $otpSent = false;
     public bool $phoneVerified = false;
     public string $name = '';
     public string $email = '';
+    public string $password = '';
+    public string $password_confirmation = '';
 
     // Step 2: Personal Info
     public string $gender = 'male';
@@ -96,6 +101,46 @@ class Register extends Component
                 }
             }
         }
+    }
+
+    public function isOtpMandatory(): bool
+    {
+        return (bool) (app(SystemSettingsService::class)->getAuthOtpSettings()['otp_mandatory'] ?? false);
+    }
+
+    public function registerAccountWithPassword(PartnerOnboardingService $onboarding): void
+    {
+        $this->resetErrorBag();
+        $this->statusMessage = null;
+
+        if ($this->isOtpMandatory()) {
+            $this->sendOtp(app(OtpService::class));
+
+            return;
+        }
+
+        $this->validate([
+            'name' => ['required', 'string', 'min:2', 'max:120'],
+            'phone' => ['required', 'string', 'regex:/^(?:\+?91[\s-]?)?[6-9]\d{9}$/'],
+            'email' => ['nullable', 'email', 'max:160', 'unique:users,email'],
+            'password' => ['required', 'string', 'confirmed', Password::min(8)->letters()->numbers()],
+        ], [
+            'phone.regex' => 'Please enter a valid 10-digit Indian mobile number.',
+        ]);
+
+        $created = $onboarding->registerAccount([
+            'name' => $this->name,
+            'phone' => $this->phone,
+            'email' => $this->email,
+            'password' => $this->password,
+        ]);
+
+        Auth::guard('web')->login($created['user'], true);
+        if (request()->hasSession()) {
+            request()->session()->regenerate();
+        }
+
+        $this->redirectRoute('partner.onboarding');
     }
 
     public function sendOtp(OtpService $otpService): void
@@ -473,6 +518,7 @@ class Register extends Component
             'skills' => $skills,
             'services' => $services,
             'serviceAreas' => $serviceAreas,
+            'otpMandatory' => $this->isOtpMandatory(),
         ]);
     }
 }

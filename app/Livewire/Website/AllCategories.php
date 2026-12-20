@@ -4,6 +4,7 @@ namespace App\Livewire\Website;
 
 use App\Models\ServiceCategory;
 use App\Services\Admin\ServiceCatalogService;
+use App\Services\Location\CustomerLocationContext;
 use Illuminate\Contracts\View\View;
 use Illuminate\Support\Collection;
 use Livewire\Attributes\Url;
@@ -27,10 +28,21 @@ class AllCategories extends Component
         $this->search = '';
     }
 
-    public function render(ServiceCatalogService $catalog): View
+    public function render(ServiceCatalogService $catalog, CustomerLocationContext $location): View
     {
-        $cityFilter = trim($this->city) !== '' ? trim($this->city) : null;
-        $eligibleCategories = $catalog->eligibleHomepageCategories($cityFilter);
+        $explicitCity = trim($this->city) !== '' ? trim($this->city) : null;
+        $locationContext = $explicitCity !== null
+            ? $location->resolveFromRequest(request(), ['city' => $explicitCity])
+            : $location->resolveFromRequest(request());
+
+        $eligibleCategories = $locationContext['in_coverage']
+            ? $catalog->eligibleHomepageCategories(
+                cityFilter: $locationContext['city_name'],
+                serviceAreaId: $locationContext['service_area_id'],
+                cityId: $locationContext['city_id'],
+                enforceLocation: true,
+            )
+            : collect();
         $term = mb_strtolower(trim($this->search));
 
         /** @var Collection<int, ServiceCategory> $filteredCategories */

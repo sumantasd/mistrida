@@ -36,7 +36,10 @@ class User extends Authenticatable
         'status',
         'avatar_path',
         'preferred_city_id',
+        'preferred_service_area_id',
         'preferred_location_label',
+        'preferred_latitude',
+        'preferred_longitude',
         'last_login_at',
     ];
 
@@ -63,12 +66,19 @@ class User extends Authenticatable
             'last_login_at' => 'datetime',
             'password' => 'hashed',
             'status' => UserStatus::class,
+            'preferred_latitude' => 'decimal:7',
+            'preferred_longitude' => 'decimal:7',
         ];
     }
 
     public function preferredCity(): BelongsTo
     {
         return $this->belongsTo(City::class, 'preferred_city_id');
+    }
+
+    public function preferredServiceArea(): BelongsTo
+    {
+        return $this->belongsTo(ServiceArea::class, 'preferred_service_area_id');
     }
 
     public function customerProfile(): HasOne
@@ -91,6 +101,26 @@ class User extends Authenticatable
         return $this->hasMany(Booking::class, 'mistri_id');
     }
 
+    public function walletAccount(): HasOne
+    {
+        return $this->hasOne(PartnerWalletAccount::class, 'partner_id');
+    }
+
+    public function walletTransactions(): HasMany
+    {
+        return $this->hasMany(PartnerWalletTransaction::class, 'partner_id');
+    }
+
+    public function walletRecharges(): HasMany
+    {
+        return $this->hasMany(PartnerWalletRecharge::class, 'partner_id');
+    }
+
+    public function bookingCommissionLedgers(): HasMany
+    {
+        return $this->hasMany(BookingCommissionLedger::class, 'partner_id');
+    }
+
     public function devices(): HasMany
     {
         return $this->hasMany(UserDevice::class);
@@ -104,5 +134,46 @@ class User extends Authenticatable
     public function authAuditLogs(): HasMany
     {
         return $this->hasMany(AuthAuditLog::class);
+    }
+
+    public function customerSubscriptions(): HasMany
+    {
+        return $this->hasMany(CustomerSubscription::class, 'customer_id');
+    }
+
+    public function partnerSubscriptions(): HasMany
+    {
+        return $this->hasMany(PartnerSubscription::class, 'partner_id');
+    }
+
+    public function activeCustomerSubscription(): ?CustomerSubscription
+    {
+        return $this->customerSubscriptions()
+            ->with('plan')
+            ->where('status', 'active')
+            ->where(function ($q): void {
+                $q->whereNull('ends_at')->orWhere('ends_at', '>', now());
+            })
+            ->latest('ends_at')
+            ->latest('id')
+            ->first();
+    }
+
+    public function activePartnerSubscription(): ?PartnerSubscription
+    {
+        return $this->partnerSubscriptions()
+            ->with('plan')
+            ->where('status', 'active')
+            ->where(function ($q): void {
+                $q->whereNull('ends_at')->orWhere('ends_at', '>', now());
+            })
+            ->latest('ends_at')
+            ->latest('id')
+            ->first();
+    }
+
+    public function avatarUrl(): ?string
+    {
+        return \App\Support\CustomerAvatar::url($this);
     }
 }

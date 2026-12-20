@@ -16,6 +16,7 @@ class CustomerSubscriptionController extends Controller
     public function plans(): JsonResponse
     {
         $plans = SubscriptionPlan::query()
+            ->forCustomer()
             ->where('is_active', true)
             ->orderBy('display_order')
             ->orderBy('id')

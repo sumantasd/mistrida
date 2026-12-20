@@ -13,6 +13,7 @@ class Transactions extends Component
 
     public string $search = '';
     public string $type = '';
+    public string $purpose = '';
 
     public function updatedSearch(): void
     {
@@ -20,6 +21,11 @@ class Transactions extends Component
     }
 
     public function updatedType(): void
+    {
+        $this->resetPage();
+    }
+
+    public function updatedPurpose(): void
     {
         $this->resetPage();
     }
@@ -32,6 +38,18 @@ class Transactions extends Component
 
         if ($this->type !== '') {
             $query->where('type', $this->type);
+        }
+
+        if ($this->purpose !== '') {
+            $query->whereHas('payment', function ($pq): void {
+                if ($this->purpose === 'partner_subscription') {
+                    $pq->where('payment_purpose', 'subscription')->whereNotNull('partner_subscription_id');
+                } elseif ($this->purpose === 'customer_subscription') {
+                    $pq->where('payment_purpose', 'subscription')->whereNotNull('customer_subscription_id');
+                } else {
+                    $pq->where('payment_purpose', $this->purpose);
+                }
+            });
         }
 
         if (trim($this->search) !== '') {

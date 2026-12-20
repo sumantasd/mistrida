@@ -13,6 +13,7 @@
             'templates' => 'Templates',
             'logs' => 'Delivery Logs',
             'settings' => 'Notification Settings',
+            'fcm' => 'Firebase Cloud Messaging',
         ] as $key => $label)
             <button type="button" wire:click="switchTab('{{ $key }}')"
                     class="rounded-xl px-4 py-2 text-xs font-semibold transition-colors cursor-pointer {{ $activeTab === $key ? 'bg-[#092D55] text-white' : 'bg-[#F4F7FB] text-slate-700 hover:bg-slate-200' }}">
@@ -40,8 +41,8 @@
                 <label class="block text-[11px] font-medium text-slate-600 mb-1">Status</label>
                 <select wire:model.live="statusFilter" class="w-full rounded-lg border-slate-300 text-xs">
                     <option value="">All Statuses</option>
-                    @foreach (['queued', 'sent', 'delivered', 'read', 'failed'] as $st)
-                        <option value="{{ $st }}">{{ ucfirst($st) }}</option>
+                    @foreach (['queued', 'sent', 'accepted_by_fcm', 'delivered', 'read', 'failed', 'device_token_invalid'] as $st)
+                        <option value="{{ $st }}">{{ ucwords(str_replace('_', ' ', $st)) }}</option>
                     @endforeach
                 </select>
             </div>
@@ -108,6 +109,148 @@
                 </table>
             </div>
             <div class="p-4 border-t border-slate-200">{{ $logs->links() }}</div>
+        </div>
+    @elseif ($activeTab === 'fcm')
+        <div class="space-y-6">
+            <!-- FCM Status & Toggle -->
+            <div class="bg-white rounded-2xl border border-slate-200 p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                <div class="space-y-1">
+                    <div class="flex items-center gap-2">
+                        <h3 class="text-base font-bold text-[#092D55]">Firebase Cloud Messaging (FCM HTTP v1)</h3>
+                        <span class="rounded-full px-2.5 py-0.5 text-[11px] font-bold {{ $fcmStatus['is_configured'] ? 'bg-emerald-100 text-emerald-700' : 'bg-amber-100 text-amber-800' }}">
+                            {{ $fcmStatus['is_configured'] ? 'Configured' : 'Not Configured' }}
+                        </span>
+                        <span class="rounded-full px-2.5 py-0.5 text-[11px] font-bold {{ $fcmStatus['is_enabled'] ? 'bg-emerald-100 text-emerald-700' : 'bg-slate-100 text-slate-600' }}">
+                            {{ $fcmStatus['is_enabled'] ? 'Enabled' : 'Disabled' }}
+                        </span>
+                    </div>
+                    <p class="text-xs text-slate-500">
+                        @if ($fcmStatus['client_email_masked'])
+                            Service Account: <span class="font-mono">{{ $fcmStatus['client_email_masked'] }}</span>
+                        @else
+                            Upload your Firebase Service Account JSON to enable Android/Flutter push notifications.
+                        @endif
+                    </p>
+                </div>
+                <div class="flex flex-wrap gap-2">
+                    <button type="button" wire:click="testFcmConnection" class="rounded-xl border border-slate-300 bg-white px-4 py-2 text-xs font-bold text-[#092D55] hover:bg-slate-50 cursor-pointer">
+                        Test Firebase Connection
+                    </button>
+                    <button type="button" wire:click="toggleFcm" class="rounded-xl px-4 py-2 text-xs font-bold text-white cursor-pointer {{ $fcmStatus['is_enabled'] ? 'bg-rose-600 hover:bg-rose-700' : 'bg-emerald-600 hover:bg-emerald-700' }}">
+                        {{ $fcmStatus['is_enabled'] ? 'Disable FCM' : 'Enable FCM' }}
+                    </button>
+                </div>
+            </div>
+
+            <!-- Last Success / Failure KPIs -->
+            <div class="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
+                <div class="bg-white rounded-2xl border border-slate-200 p-4 space-y-1">
+                    <p class="font-bold text-emerald-700">Last Successful FCM Notification</p>
+                    @if ($fcmStatus['last_successful'])
+                        <p class="font-semibold text-[#092D55]">{{ $fcmStatus['last_successful']['title'] }}</p>
+                        <p class="text-slate-500">{{ $fcmStatus['last_successful']['at'] }}</p>
+                    @else
+                        <p class="text-slate-400">No successful FCM deliveries recorded yet.</p>
+                    @endif
+                </div>
+                <div class="bg-white rounded-2xl border border-slate-200 p-4 space-y-1">
+                    <p class="font-bold text-rose-700">Last Failed FCM Notification</p>
+                    @if ($fcmStatus['last_failed'])
+                        <p class="font-semibold text-[#092D55]">{{ $fcmStatus['last_failed']['title'] }}</p>
+                        <p class="text-rose-600">{{ $fcmStatus['last_failed']['error'] ?? 'Delivery failed' }}</p>
+                        <p class="text-slate-500">{{ $fcmStatus['last_failed']['at'] }}</p>
+                    @else
+                        <p class="text-slate-400">No failed FCM deliveries recorded.</p>
+                    @endif
+                </div>
+            </div>
+
+            <!-- Credentials & Test Notification -->
+            <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+                <div class="bg-white rounded-2xl border border-slate-200 p-5 space-y-4">
+                    <h4 class="text-sm font-bold text-[#092D55]">Firebase Project &amp; Service Account Credentials</h4>
+                    <form wire:submit.prevent="saveFcmConfig" class="space-y-3 text-xs">
+                        <div>
+                            <label class="block font-medium text-slate-700 mb-1">Firebase Project ID *</label>
+                            <input type="text" wire:model="fcmProjectId" placeholder="e.g. mistrida-prod" class="w-full rounded-lg border-slate-300 text-xs" required />
+                        </div>
+                        <div>
+                            <label class="block font-medium text-slate-700 mb-1">Upload Service Account JSON</label>
+                            <input type="file" wire:model="fcmServiceAccountFile" accept=".json,application/json" class="w-full text-xs text-slate-600" />
+                            <p class="text-[11px] text-slate-400 mt-1">Credentials are encrypted at rest and never displayed after saving.</p>
+                        </div>
+                        <div>
+                            <label class="block font-medium text-slate-700 mb-1">Or Paste Service Account JSON</label>
+                            <textarea rows="3" wire:model="fcmServiceAccountJson" placeholder='{"type":"service_account",...}' class="w-full rounded-lg border-slate-300 text-xs font-mono"></textarea>
+                        </div>
+                        @if ($fcmStatus['has_credentials'])
+                            <label class="flex items-center gap-2 text-amber-800 bg-amber-50 border border-amber-200 rounded-lg p-2.5">
+                                <input type="checkbox" wire:model="fcmConfirmReplace" class="rounded border-amber-400 text-[#FF7900]" />
+                                <span>Confirm replacing existing stored Firebase Service Account credentials</span>
+                            </label>
+                        @endif
+                        <button type="submit" class="rounded-xl bg-[#092D55] text-white px-5 py-2.5 font-bold hover:bg-[#071f3b] cursor-pointer">Save Firebase Settings</button>
+                    </form>
+                </div>
+
+                <div class="bg-white rounded-2xl border border-slate-200 p-5 space-y-4 h-fit">
+                    <h4 class="text-sm font-bold text-[#092D55]">Send Test Push Notification</h4>
+                    <form wire:submit.prevent="sendFcmTestNotification" class="space-y-3 text-xs">
+                        <div>
+                            <label class="block font-medium text-slate-700 mb-1">Select Partner *</label>
+                            <select wire:model="fcmTestPartnerId" class="w-full rounded-lg border-slate-300 text-xs" required>
+                                <option value="">Choose a partner...</option>
+                                @foreach ($partnersList as $pt)
+                                    <option value="{{ $pt->id }}">{{ $pt->name }} ({{ $pt->phone }})</option>
+                                @endforeach
+                            </select>
+                        </div>
+                        <button type="submit" class="rounded-xl bg-[#FF7900] text-white px-5 py-2.5 font-bold hover:bg-[#e56d00] cursor-pointer">Send Test Notification</button>
+                    </form>
+                </div>
+            </div>
+
+            <!-- Registered Partner Devices -->
+            <div class="bg-white rounded-2xl border border-slate-200 overflow-hidden">
+                <div class="px-5 py-4 border-b border-slate-100">
+                    <h4 class="text-sm font-bold text-[#092D55]">Registered Partner Devices</h4>
+                </div>
+                <div class="overflow-x-auto">
+                    <table class="min-w-full divide-y divide-slate-200 text-xs">
+                        <thead class="bg-slate-50 text-slate-600 font-semibold">
+                            <tr>
+                                <th class="px-4 py-3 text-left">Partner</th>
+                                <th class="px-4 py-3 text-left">Platform / Device</th>
+                                <th class="px-4 py-3 text-left">Status</th>
+                                <th class="px-4 py-3 text-left">Last Notified</th>
+                                <th class="px-4 py-3 text-right">Actions</th>
+                            </tr>
+                        </thead>
+                        <tbody class="divide-y divide-slate-100">
+                            @forelse ($partnerDevices as $dev)
+                                <tr>
+                                    <td class="px-4 py-3 font-semibold text-[#092D55]">{{ $dev->user?->name }} ({{ $dev->user?->phone }})</td>
+                                    <td class="px-4 py-3">{{ strtoupper($dev->platform?->value ?? 'android') }} &middot; {{ $dev->device_name ?? $dev->device_id ?? 'Device #'.$dev->id }}</td>
+                                    <td class="px-4 py-3">
+                                        <span class="rounded-full px-2.5 py-0.5 text-[10px] font-bold {{ $dev->is_active ? 'bg-emerald-100 text-emerald-700' : 'bg-slate-100 text-slate-600' }}">
+                                            {{ $dev->is_active ? 'Active' : 'Disabled' }}
+                                        </span>
+                                    </td>
+                                    <td class="px-4 py-3 text-slate-500">{{ $dev->last_notified_at?->timezone('Asia/Kolkata')->format('d M Y, h:i A') ?? '—' }}</td>
+                                    <td class="px-4 py-3 text-right space-x-2">
+                                        <button type="button" wire:click="toggleDeviceStatus({{ $dev->id }})" class="font-semibold text-[#092D55] hover:underline cursor-pointer">
+                                            {{ $dev->is_active ? 'Disable' : 'Enable' }}
+                                        </button>
+                                        <button type="button" wire:click="removeDeviceToken({{ $dev->id }})" class="font-semibold text-rose-600 hover:underline cursor-pointer">Remove</button>
+                                    </td>
+                                </tr>
+                            @empty
+                                <tr><td colspan="5" class="px-4 py-6 text-center text-slate-400">No partner devices registered yet.</td></tr>
+                            @endforelse
+                        </tbody>
+                    </table>
+                </div>
+            </div>
         </div>
     @elseif ($activeTab === 'send')
         <div class="bg-white rounded-2xl border border-slate-200 p-6 max-w-3xl space-y-4">
@@ -193,6 +336,148 @@
                 </div>
             @endif
         </div>
+    @elseif ($activeTab === 'fcm')
+        <div class="space-y-6">
+            <!-- FCM Status & Toggle -->
+            <div class="bg-white rounded-2xl border border-slate-200 p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                <div class="space-y-1">
+                    <div class="flex items-center gap-2">
+                        <h3 class="text-base font-bold text-[#092D55]">Firebase Cloud Messaging (FCM HTTP v1)</h3>
+                        <span class="rounded-full px-2.5 py-0.5 text-[11px] font-bold {{ $fcmStatus['is_configured'] ? 'bg-emerald-100 text-emerald-700' : 'bg-amber-100 text-amber-800' }}">
+                            {{ $fcmStatus['is_configured'] ? 'Configured' : 'Not Configured' }}
+                        </span>
+                        <span class="rounded-full px-2.5 py-0.5 text-[11px] font-bold {{ $fcmStatus['is_enabled'] ? 'bg-emerald-100 text-emerald-700' : 'bg-slate-100 text-slate-600' }}">
+                            {{ $fcmStatus['is_enabled'] ? 'Enabled' : 'Disabled' }}
+                        </span>
+                    </div>
+                    <p class="text-xs text-slate-500">
+                        @if ($fcmStatus['client_email_masked'])
+                            Service Account: <span class="font-mono">{{ $fcmStatus['client_email_masked'] }}</span>
+                        @else
+                            Upload your Firebase Service Account JSON to enable Android/Flutter push notifications.
+                        @endif
+                    </p>
+                </div>
+                <div class="flex flex-wrap gap-2">
+                    <button type="button" wire:click="testFcmConnection" class="rounded-xl border border-slate-300 bg-white px-4 py-2 text-xs font-bold text-[#092D55] hover:bg-slate-50 cursor-pointer">
+                        Test Firebase Connection
+                    </button>
+                    <button type="button" wire:click="toggleFcm" class="rounded-xl px-4 py-2 text-xs font-bold text-white cursor-pointer {{ $fcmStatus['is_enabled'] ? 'bg-rose-600 hover:bg-rose-700' : 'bg-emerald-600 hover:bg-emerald-700' }}">
+                        {{ $fcmStatus['is_enabled'] ? 'Disable FCM' : 'Enable FCM' }}
+                    </button>
+                </div>
+            </div>
+
+            <!-- Last Success / Failure KPIs -->
+            <div class="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
+                <div class="bg-white rounded-2xl border border-slate-200 p-4 space-y-1">
+                    <p class="font-bold text-emerald-700">Last Successful FCM Notification</p>
+                    @if ($fcmStatus['last_successful'])
+                        <p class="font-semibold text-[#092D55]">{{ $fcmStatus['last_successful']['title'] }}</p>
+                        <p class="text-slate-500">{{ $fcmStatus['last_successful']['at'] }}</p>
+                    @else
+                        <p class="text-slate-400">No successful FCM deliveries recorded yet.</p>
+                    @endif
+                </div>
+                <div class="bg-white rounded-2xl border border-slate-200 p-4 space-y-1">
+                    <p class="font-bold text-rose-700">Last Failed FCM Notification</p>
+                    @if ($fcmStatus['last_failed'])
+                        <p class="font-semibold text-[#092D55]">{{ $fcmStatus['last_failed']['title'] }}</p>
+                        <p class="text-rose-600">{{ $fcmStatus['last_failed']['error'] ?? 'Delivery failed' }}</p>
+                        <p class="text-slate-500">{{ $fcmStatus['last_failed']['at'] }}</p>
+                    @else
+                        <p class="text-slate-400">No failed FCM deliveries recorded.</p>
+                    @endif
+                </div>
+            </div>
+
+            <!-- Credentials & Test Notification -->
+            <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+                <div class="bg-white rounded-2xl border border-slate-200 p-5 space-y-4">
+                    <h4 class="text-sm font-bold text-[#092D55]">Firebase Project &amp; Service Account Credentials</h4>
+                    <form wire:submit.prevent="saveFcmConfig" class="space-y-3 text-xs">
+                        <div>
+                            <label class="block font-medium text-slate-700 mb-1">Firebase Project ID *</label>
+                            <input type="text" wire:model="fcmProjectId" placeholder="e.g. mistrida-prod" class="w-full rounded-lg border-slate-300 text-xs" required />
+                        </div>
+                        <div>
+                            <label class="block font-medium text-slate-700 mb-1">Upload Service Account JSON</label>
+                            <input type="file" wire:model="fcmServiceAccountFile" accept=".json,application/json" class="w-full text-xs text-slate-600" />
+                            <p class="text-[11px] text-slate-400 mt-1">Credentials are encrypted at rest and never displayed after saving.</p>
+                        </div>
+                        <div>
+                            <label class="block font-medium text-slate-700 mb-1">Or Paste Service Account JSON</label>
+                            <textarea rows="3" wire:model="fcmServiceAccountJson" placeholder='{"type":"service_account",...}' class="w-full rounded-lg border-slate-300 text-xs font-mono"></textarea>
+                        </div>
+                        @if ($fcmStatus['has_credentials'])
+                            <label class="flex items-center gap-2 text-amber-800 bg-amber-50 border border-amber-200 rounded-lg p-2.5">
+                                <input type="checkbox" wire:model="fcmConfirmReplace" class="rounded border-amber-400 text-[#FF7900]" />
+                                <span>Confirm replacing existing stored Firebase Service Account credentials</span>
+                            </label>
+                        @endif
+                        <button type="submit" class="rounded-xl bg-[#092D55] text-white px-5 py-2.5 font-bold hover:bg-[#071f3b] cursor-pointer">Save Firebase Settings</button>
+                    </form>
+                </div>
+
+                <div class="bg-white rounded-2xl border border-slate-200 p-5 space-y-4 h-fit">
+                    <h4 class="text-sm font-bold text-[#092D55]">Send Test Push Notification</h4>
+                    <form wire:submit.prevent="sendFcmTestNotification" class="space-y-3 text-xs">
+                        <div>
+                            <label class="block font-medium text-slate-700 mb-1">Select Partner *</label>
+                            <select wire:model="fcmTestPartnerId" class="w-full rounded-lg border-slate-300 text-xs" required>
+                                <option value="">Choose a partner...</option>
+                                @foreach ($partnersList as $pt)
+                                    <option value="{{ $pt->id }}">{{ $pt->name }} ({{ $pt->phone }})</option>
+                                @endforeach
+                            </select>
+                        </div>
+                        <button type="submit" class="rounded-xl bg-[#FF7900] text-white px-5 py-2.5 font-bold hover:bg-[#e56d00] cursor-pointer">Send Test Notification</button>
+                    </form>
+                </div>
+            </div>
+
+            <!-- Registered Partner Devices -->
+            <div class="bg-white rounded-2xl border border-slate-200 overflow-hidden">
+                <div class="px-5 py-4 border-b border-slate-100">
+                    <h4 class="text-sm font-bold text-[#092D55]">Registered Partner Devices</h4>
+                </div>
+                <div class="overflow-x-auto">
+                    <table class="min-w-full divide-y divide-slate-200 text-xs">
+                        <thead class="bg-slate-50 text-slate-600 font-semibold">
+                            <tr>
+                                <th class="px-4 py-3 text-left">Partner</th>
+                                <th class="px-4 py-3 text-left">Platform / Device</th>
+                                <th class="px-4 py-3 text-left">Status</th>
+                                <th class="px-4 py-3 text-left">Last Notified</th>
+                                <th class="px-4 py-3 text-right">Actions</th>
+                            </tr>
+                        </thead>
+                        <tbody class="divide-y divide-slate-100">
+                            @forelse ($partnerDevices as $dev)
+                                <tr>
+                                    <td class="px-4 py-3 font-semibold text-[#092D55]">{{ $dev->user?->name }} ({{ $dev->user?->phone }})</td>
+                                    <td class="px-4 py-3">{{ strtoupper($dev->platform?->value ?? 'android') }} &middot; {{ $dev->device_name ?? $dev->device_id ?? 'Device #'.$dev->id }}</td>
+                                    <td class="px-4 py-3">
+                                        <span class="rounded-full px-2.5 py-0.5 text-[10px] font-bold {{ $dev->is_active ? 'bg-emerald-100 text-emerald-700' : 'bg-slate-100 text-slate-600' }}">
+                                            {{ $dev->is_active ? 'Active' : 'Disabled' }}
+                                        </span>
+                                    </td>
+                                    <td class="px-4 py-3 text-slate-500">{{ $dev->last_notified_at?->timezone('Asia/Kolkata')->format('d M Y, h:i A') ?? '—' }}</td>
+                                    <td class="px-4 py-3 text-right space-x-2">
+                                        <button type="button" wire:click="toggleDeviceStatus({{ $dev->id }})" class="font-semibold text-[#092D55] hover:underline cursor-pointer">
+                                            {{ $dev->is_active ? 'Disable' : 'Enable' }}
+                                        </button>
+                                        <button type="button" wire:click="removeDeviceToken({{ $dev->id }})" class="font-semibold text-rose-600 hover:underline cursor-pointer">Remove</button>
+                                    </td>
+                                </tr>
+                            @empty
+                                <tr><td colspan="5" class="px-4 py-6 text-center text-slate-400">No partner devices registered yet.</td></tr>
+                            @endforelse
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+        </div>
     @elseif ($activeTab === 'templates')
         <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
             <div class="bg-white rounded-2xl border border-slate-200 p-5 space-y-3">
@@ -257,6 +542,148 @@
                 </table>
             </div>
         </div>
+    @elseif ($activeTab === 'fcm')
+        <div class="space-y-6">
+            <!-- FCM Status & Toggle -->
+            <div class="bg-white rounded-2xl border border-slate-200 p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                <div class="space-y-1">
+                    <div class="flex items-center gap-2">
+                        <h3 class="text-base font-bold text-[#092D55]">Firebase Cloud Messaging (FCM HTTP v1)</h3>
+                        <span class="rounded-full px-2.5 py-0.5 text-[11px] font-bold {{ $fcmStatus['is_configured'] ? 'bg-emerald-100 text-emerald-700' : 'bg-amber-100 text-amber-800' }}">
+                            {{ $fcmStatus['is_configured'] ? 'Configured' : 'Not Configured' }}
+                        </span>
+                        <span class="rounded-full px-2.5 py-0.5 text-[11px] font-bold {{ $fcmStatus['is_enabled'] ? 'bg-emerald-100 text-emerald-700' : 'bg-slate-100 text-slate-600' }}">
+                            {{ $fcmStatus['is_enabled'] ? 'Enabled' : 'Disabled' }}
+                        </span>
+                    </div>
+                    <p class="text-xs text-slate-500">
+                        @if ($fcmStatus['client_email_masked'])
+                            Service Account: <span class="font-mono">{{ $fcmStatus['client_email_masked'] }}</span>
+                        @else
+                            Upload your Firebase Service Account JSON to enable Android/Flutter push notifications.
+                        @endif
+                    </p>
+                </div>
+                <div class="flex flex-wrap gap-2">
+                    <button type="button" wire:click="testFcmConnection" class="rounded-xl border border-slate-300 bg-white px-4 py-2 text-xs font-bold text-[#092D55] hover:bg-slate-50 cursor-pointer">
+                        Test Firebase Connection
+                    </button>
+                    <button type="button" wire:click="toggleFcm" class="rounded-xl px-4 py-2 text-xs font-bold text-white cursor-pointer {{ $fcmStatus['is_enabled'] ? 'bg-rose-600 hover:bg-rose-700' : 'bg-emerald-600 hover:bg-emerald-700' }}">
+                        {{ $fcmStatus['is_enabled'] ? 'Disable FCM' : 'Enable FCM' }}
+                    </button>
+                </div>
+            </div>
+
+            <!-- Last Success / Failure KPIs -->
+            <div class="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
+                <div class="bg-white rounded-2xl border border-slate-200 p-4 space-y-1">
+                    <p class="font-bold text-emerald-700">Last Successful FCM Notification</p>
+                    @if ($fcmStatus['last_successful'])
+                        <p class="font-semibold text-[#092D55]">{{ $fcmStatus['last_successful']['title'] }}</p>
+                        <p class="text-slate-500">{{ $fcmStatus['last_successful']['at'] }}</p>
+                    @else
+                        <p class="text-slate-400">No successful FCM deliveries recorded yet.</p>
+                    @endif
+                </div>
+                <div class="bg-white rounded-2xl border border-slate-200 p-4 space-y-1">
+                    <p class="font-bold text-rose-700">Last Failed FCM Notification</p>
+                    @if ($fcmStatus['last_failed'])
+                        <p class="font-semibold text-[#092D55]">{{ $fcmStatus['last_failed']['title'] }}</p>
+                        <p class="text-rose-600">{{ $fcmStatus['last_failed']['error'] ?? 'Delivery failed' }}</p>
+                        <p class="text-slate-500">{{ $fcmStatus['last_failed']['at'] }}</p>
+                    @else
+                        <p class="text-slate-400">No failed FCM deliveries recorded.</p>
+                    @endif
+                </div>
+            </div>
+
+            <!-- Credentials & Test Notification -->
+            <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+                <div class="bg-white rounded-2xl border border-slate-200 p-5 space-y-4">
+                    <h4 class="text-sm font-bold text-[#092D55]">Firebase Project &amp; Service Account Credentials</h4>
+                    <form wire:submit.prevent="saveFcmConfig" class="space-y-3 text-xs">
+                        <div>
+                            <label class="block font-medium text-slate-700 mb-1">Firebase Project ID *</label>
+                            <input type="text" wire:model="fcmProjectId" placeholder="e.g. mistrida-prod" class="w-full rounded-lg border-slate-300 text-xs" required />
+                        </div>
+                        <div>
+                            <label class="block font-medium text-slate-700 mb-1">Upload Service Account JSON</label>
+                            <input type="file" wire:model="fcmServiceAccountFile" accept=".json,application/json" class="w-full text-xs text-slate-600" />
+                            <p class="text-[11px] text-slate-400 mt-1">Credentials are encrypted at rest and never displayed after saving.</p>
+                        </div>
+                        <div>
+                            <label class="block font-medium text-slate-700 mb-1">Or Paste Service Account JSON</label>
+                            <textarea rows="3" wire:model="fcmServiceAccountJson" placeholder='{"type":"service_account",...}' class="w-full rounded-lg border-slate-300 text-xs font-mono"></textarea>
+                        </div>
+                        @if ($fcmStatus['has_credentials'])
+                            <label class="flex items-center gap-2 text-amber-800 bg-amber-50 border border-amber-200 rounded-lg p-2.5">
+                                <input type="checkbox" wire:model="fcmConfirmReplace" class="rounded border-amber-400 text-[#FF7900]" />
+                                <span>Confirm replacing existing stored Firebase Service Account credentials</span>
+                            </label>
+                        @endif
+                        <button type="submit" class="rounded-xl bg-[#092D55] text-white px-5 py-2.5 font-bold hover:bg-[#071f3b] cursor-pointer">Save Firebase Settings</button>
+                    </form>
+                </div>
+
+                <div class="bg-white rounded-2xl border border-slate-200 p-5 space-y-4 h-fit">
+                    <h4 class="text-sm font-bold text-[#092D55]">Send Test Push Notification</h4>
+                    <form wire:submit.prevent="sendFcmTestNotification" class="space-y-3 text-xs">
+                        <div>
+                            <label class="block font-medium text-slate-700 mb-1">Select Partner *</label>
+                            <select wire:model="fcmTestPartnerId" class="w-full rounded-lg border-slate-300 text-xs" required>
+                                <option value="">Choose a partner...</option>
+                                @foreach ($partnersList as $pt)
+                                    <option value="{{ $pt->id }}">{{ $pt->name }} ({{ $pt->phone }})</option>
+                                @endforeach
+                            </select>
+                        </div>
+                        <button type="submit" class="rounded-xl bg-[#FF7900] text-white px-5 py-2.5 font-bold hover:bg-[#e56d00] cursor-pointer">Send Test Notification</button>
+                    </form>
+                </div>
+            </div>
+
+            <!-- Registered Partner Devices -->
+            <div class="bg-white rounded-2xl border border-slate-200 overflow-hidden">
+                <div class="px-5 py-4 border-b border-slate-100">
+                    <h4 class="text-sm font-bold text-[#092D55]">Registered Partner Devices</h4>
+                </div>
+                <div class="overflow-x-auto">
+                    <table class="min-w-full divide-y divide-slate-200 text-xs">
+                        <thead class="bg-slate-50 text-slate-600 font-semibold">
+                            <tr>
+                                <th class="px-4 py-3 text-left">Partner</th>
+                                <th class="px-4 py-3 text-left">Platform / Device</th>
+                                <th class="px-4 py-3 text-left">Status</th>
+                                <th class="px-4 py-3 text-left">Last Notified</th>
+                                <th class="px-4 py-3 text-right">Actions</th>
+                            </tr>
+                        </thead>
+                        <tbody class="divide-y divide-slate-100">
+                            @forelse ($partnerDevices as $dev)
+                                <tr>
+                                    <td class="px-4 py-3 font-semibold text-[#092D55]">{{ $dev->user?->name }} ({{ $dev->user?->phone }})</td>
+                                    <td class="px-4 py-3">{{ strtoupper($dev->platform?->value ?? 'android') }} &middot; {{ $dev->device_name ?? $dev->device_id ?? 'Device #'.$dev->id }}</td>
+                                    <td class="px-4 py-3">
+                                        <span class="rounded-full px-2.5 py-0.5 text-[10px] font-bold {{ $dev->is_active ? 'bg-emerald-100 text-emerald-700' : 'bg-slate-100 text-slate-600' }}">
+                                            {{ $dev->is_active ? 'Active' : 'Disabled' }}
+                                        </span>
+                                    </td>
+                                    <td class="px-4 py-3 text-slate-500">{{ $dev->last_notified_at?->timezone('Asia/Kolkata')->format('d M Y, h:i A') ?? '—' }}</td>
+                                    <td class="px-4 py-3 text-right space-x-2">
+                                        <button type="button" wire:click="toggleDeviceStatus({{ $dev->id }})" class="font-semibold text-[#092D55] hover:underline cursor-pointer">
+                                            {{ $dev->is_active ? 'Disable' : 'Enable' }}
+                                        </button>
+                                        <button type="button" wire:click="removeDeviceToken({{ $dev->id }})" class="font-semibold text-rose-600 hover:underline cursor-pointer">Remove</button>
+                                    </td>
+                                </tr>
+                            @empty
+                                <tr><td colspan="5" class="px-4 py-6 text-center text-slate-400">No partner devices registered yet.</td></tr>
+                            @endforelse
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+        </div>
     @else
         <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
             <div class="bg-white rounded-2xl border border-slate-200 p-5 space-y-3">
@@ -301,6 +728,9 @@
                 <div><strong>Title:</strong> {{ $selectedLog->title }}</div>
                 <div class="rounded-lg bg-[#F4F7FB] p-3">{{ $selectedLog->message }}</div>
                 <div><strong>Provider Response:</strong> {{ $selectedLog->provider_response ?? '—' }}</div>
+                @if ($selectedLog->error_message)
+                    <div class="text-rose-700"><strong>Error:</strong> {{ $selectedLog->error_message }}</div>
+                @endif
             </div>
         </div>
     @endif

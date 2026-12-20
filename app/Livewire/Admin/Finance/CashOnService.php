@@ -4,9 +4,7 @@ namespace App\Livewire\Admin\Finance;
 
 use App\Enums\PaymentMethod;
 use App\Models\Payment;
-use App\Services\Finance\FinanceService;
 use Illuminate\Contracts\View\View;
-use Illuminate\Validation\ValidationException;
 use Livewire\Component;
 use Livewire\WithPagination;
 
@@ -14,38 +12,44 @@ class CashOnService extends Component
 {
     use WithPagination;
 
-    public string $status = 'pending';
-    public ?string $flashMessage = null;
-    public ?string $errorMessage = null;
+    public string $status = '';
+
+    public string $search = '';
 
     public function updatedStatus(): void
     {
         $this->resetPage();
     }
 
-    public function confirmPayment(int $paymentId, FinanceService $financeService): void
+    public function updatedSearch(): void
     {
-        $this->flashMessage = null;
-        $this->errorMessage = null;
-
-        try {
-            $payment = Payment::query()->findOrFail($paymentId);
-            $confirmed = $financeService->confirmCashOnService($payment, auth()->user());
-            $this->flashMessage = "Confirmed Cash on Service for {$confirmed->payment_number}.";
-        } catch (ValidationException $e) {
-            $this->errorMessage = collect($e->errors())->flatten()->first() ?? $e->getMessage();
-        }
+        $this->resetPage();
     }
 
     public function render(): View
     {
         $query = Payment::query()
+            ->where('payment_purpose', 'booking')
             ->where('payment_method', PaymentMethod::CashOnService->value)
-            ->with(['booking:id,booking_number,service_name_snapshot,status', 'customer:id,name,phone', 'mistri:id,name'])
+            ->with([
+                'booking:id,booking_number,service_name_snapshot,status,estimated_total_snapshot',
+                'booking.commissionLedger',
+                'customer:id,name,phone',
+                'mistri:id,name',
+            ])
             ->latest('id');
 
         if ($this->status !== '') {
             $query->where('status', $this->status);
+        }
+
+        if (trim($this->search) !== '') {
+            $term = trim($this->search);
+            $query->where(function ($q) use ($term): void {
+                $q->where('payment_number', 'like', "%{$term}%")
+                    ->orWhereHas('booking', fn ($bq) => $bq->where('booking_number', 'like', "%{$term}%"))
+                    ->orWhereHas('mistri', fn ($mq) => $mq->where('name', 'like', "%{$term}%"));
+            });
         }
 
         return view('livewire.admin.finance.cash-on-service', [

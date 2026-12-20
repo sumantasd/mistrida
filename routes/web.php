@@ -44,23 +44,87 @@ Route::post('/logout', function (\Illuminate\Http\Request $request) {
 Route::middleware(['auth', 'role:customer'])->prefix('customer')->name('customer.')->group(function () {
     Route::get('/dashboard', fn () => view('customer.dashboard'))->name('dashboard');
     Route::get('/bookings/{booking}', [PublicWebsiteController::class, 'customerBookingShow'])->name('bookings.show');
+    Route::post('/bookings/{booking}/refresh-otp', [PublicWebsiteController::class, 'customerRefreshBookingOtp'])->name('bookings.refresh-otp');
     Route::get('/profile', fn () => view('customer.profile'))->name('profile');
     Route::get('/addresses', fn () => view('customer.addresses'))->name('addresses');
+    Route::get('/addresses/{address}/door-image', [PublicWebsiteController::class, 'customerAddressDoorImage'])->name('addresses.door-image');
     Route::get('/payments', fn () => view('customer.payments'))->name('payments');
 });
+
+Route::get('/my-profile/edit', fn () => view('customer.profile-edit'))
+    ->middleware(['auth', 'role:customer'])
+    ->name('customer.profile.edit');
+
+Route::get('/subscriptions', fn () => view('customer.subscriptions'))
+    ->middleware(['auth', 'role:customer'])
+    ->name('customer.subscriptions');
 
 Route::middleware(['auth', 'role:mistri'])->prefix('mistri')->name('mistri.')->group(function () {
     Route::get('/dashboard', fn () => view('mistri.dashboard'))->name('dashboard');
 });
 
 Route::prefix('partner')->name('partner.')->group(function () {
-    Route::get('/', fn () => view('partner.landing'))->name('landing');
+    Route::get('/', function () {
+        $user = auth()->user();
+        if (! $user || ! $user->hasRole('mistri')) {
+            return view('partner.landing');
+        }
+
+        $profile = $user->mistriProfile;
+        if (! $profile) {
+            return redirect()->route('partner.onboarding');
+        }
+
+        $appStatus = $profile->effectiveApplicationStatus();
+        if ($appStatus->isIncomplete()) {
+            return redirect()->route('partner.onboarding');
+        }
+
+        if ($appStatus === \App\Enums\PartnerApplicationStatus::Approved) {
+            return redirect()->route('partner.dashboard');
+        }
+
+        return redirect()->route('partner.status');
+    })->name('landing');
     Route::get('/register', fn () => view('partner.register'))->name('register');
     Route::get('/login', fn () => view('partner.login'))->middleware('guest')->name('login');
+    Route::post('/logout', function (\Illuminate\Http\Request $request) {
+        \Illuminate\Support\Facades\Auth::logout();
+        if ($request->hasSession()) {
+            $request->session()->invalidate();
+            $request->session()->regenerateToken();
+        }
+
+        return redirect()->route('partner.landing');
+    })->middleware('auth')->name('logout');
 
     Route::middleware(['auth', 'role:mistri'])->group(function () {
+        Route::get('/status', function () {
+            $user = auth()->user();
+            $profile = $user?->mistriProfile;
+            if (! $profile) {
+                return redirect()->route('partner.onboarding');
+            }
+
+            $appStatus = $profile->effectiveApplicationStatus();
+            if ($appStatus->isIncomplete()) {
+                return redirect()->route('partner.onboarding');
+            }
+
+            if ($appStatus === \App\Enums\PartnerApplicationStatus::Approved) {
+                return redirect()->route('partner.dashboard');
+            }
+
+            return view('partner.status', [
+                'profile' => $profile,
+                'applicationStatus' => $appStatus,
+            ]);
+        })->name('status');
+        Route::get('/onboarding', \App\Livewire\Partner\Onboarding::class)->name('onboarding');
         Route::get('/dashboard', \App\Livewire\Partner\Dashboard::class)->name('dashboard');
         Route::get('/profile', \App\Livewire\Partner\Profile::class)->name('profile');
+        Route::get('/profile/edit', \App\Livewire\Partner\Profile::class)->name('profile.edit');
+        Route::get('/bank-details', \App\Livewire\Partner\BankDetails::class)->name('bank-details');
         Route::get('/kyc', \App\Livewire\Partner\Kyc::class)->name('kyc');
         Route::get('/kyc/documents/{document}', function (\App\Models\MistriDocument $document, \App\Services\Admin\KycManagementService $kycService) {
             $user = auth()->user();
@@ -73,9 +137,12 @@ Route::prefix('partner')->name('partner.')->group(function () {
         Route::get('/areas', \App\Livewire\Partner\Areas::class)->name('areas');
         Route::get('/availability', \App\Livewire\Partner\Availability::class)->name('availability');
         Route::get('/bookings', \App\Livewire\Partner\Bookings::class)->name('bookings');
+        Route::get('/wallet', \App\Livewire\Partner\Wallet::class)->name('wallet');
+        Route::get('/subscription', \App\Livewire\Partner\Subscription::class)->name('subscription');
         Route::get('/earnings', \App\Livewire\Partner\Earnings::class)->name('earnings');
         Route::get('/payouts', \App\Livewire\Partner\Payouts::class)->name('payouts');
         Route::get('/reviews', \App\Livewire\Partner\Reviews::class)->name('reviews');
+        Route::get('/notifications', \App\Livewire\Partner\Notifications::class)->name('notifications');
         Route::get('/support', \App\Livewire\Partner\Support::class)->name('support');
     });
 });
@@ -113,6 +180,8 @@ Route::prefix('admin')->name('admin.')->group(function () {
             Route::get('/availability', fn () => view('admin.mistris.availability'))->name('availability');
             Route::get('/service-areas', fn () => view('admin.mistris.service-areas'))->name('service-areas');
             Route::get('/performance', fn () => view('admin.mistris.performance'))->name('performance');
+            Route::get('/archived', fn () => view('admin.mistris.archived'))->name('archived');
+            Route::get('/archived/{userId}', fn (int $userId) => view('admin.mistris.archived-show', ['userId' => $userId]))->whereNumber('userId')->name('archived.show');
             Route::get('/{user}', fn (User $user) => view('admin.mistris.show', ['user' => $user]))->name('show');
         });
 
@@ -171,6 +240,10 @@ Route::prefix('admin')->name('admin.')->group(function () {
             Route::middleware('permission:commission.view')
                 ->get('/commissions', fn () => view('admin.finance.commissions'))
                 ->name('commissions');
+
+            Route::middleware('permission:payments.view|payments.manage')
+                ->get('/wallets', fn () => view('admin.finance.wallets'))
+                ->name('wallets.index');
 
             Route::middleware('permission:payouts.view')
                 ->get('/payouts', fn () => view('admin.finance.payouts'))

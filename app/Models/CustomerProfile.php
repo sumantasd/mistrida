@@ -15,6 +15,12 @@ class CustomerProfile extends Model
         'alternate_phone',
         'gender',
         'dob',
+        'house_number',
+        'street_area',
+        'landmark',
+        'city',
+        'state',
+        'pincode',
         'notes',
     ];
 

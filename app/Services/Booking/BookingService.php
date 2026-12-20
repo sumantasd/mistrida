@@ -10,17 +10,23 @@ use App\Http\Middleware\EnsureActiveAdminUser;
 use App\Models\Booking;
 use App\Models\BookingAddon;
 use App\Models\BookingAttachment;
+use App\Models\BookingOtp;
 use App\Models\BookingReassignment;
 use App\Models\BookingStatusHistory;
 use App\Models\MistriProfile;
 use App\Models\MistriServicePrice;
+use App\Models\NotificationDeliveryLog;
+use App\Models\PartnerWalletAccount;
 use App\Models\Service;
 use App\Models\ServiceAddon;
 use App\Models\User;
 use App\Services\Admin\ActivityLogger;
 use App\Services\Admin\OffersMarketingService;
 use App\Services\Admin\SubscriptionService;
+use App\Services\Customer\CustomerAddressService;
 use App\Services\Finance\FinanceService;
+use App\Services\Finance\PartnerWalletService;
+use App\Services\Notifications\PartnerBookingNotificationService;
 use Carbon\CarbonImmutable;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
@@ -132,16 +138,36 @@ class BookingService
 
         $mistri = User::query()->with('mistriProfile')->findOrFail((int) $data['mistri_id']);
         $areaId = isset($data['service_area_id']) && $data['service_area_id'] !== '' ? (int) $data['service_area_id'] : null;
+        $customerAddressId = isset($data['customer_address_id']) && $data['customer_address_id'] !== '' ? (int) $data['customer_address_id'] : null;
+        $customerLat = null;
+        $customerLng = null;
+        $distanceKm = null;
+        $verifiedAddress = null;
+
+        if ($customerAddressId !== null) {
+            $verified = app(CustomerAddressService::class)->verifyAddressForCheckout($customer, $customerAddressId);
+            $verifiedAddress = $verified['address'];
+            $areaId = (int) $verified['service_area']->id;
+            $customerLat = $verified['latitude'];
+            $customerLng = $verified['longitude'];
+            $distanceKm = $verified['distance_km'];
+        }
 
         $scheduledDate = CarbonImmutable::parse((string) $data['scheduled_date'], self::TIMEZONE)->toDateString();
         $scheduledTime = CarbonImmutable::parse((string) $data['scheduled_time'], self::TIMEZONE)->format('H:i:s');
         $scheduledAt = CarbonImmutable::parse("{$scheduledDate} {$scheduledTime}", self::TIMEZONE);
+        $nowIst = CarbonImmutable::now(self::TIMEZONE);
 
-        if ($scheduledAt->lte(CarbonImmutable::now(self::TIMEZONE))) {
+        if ($scheduledAt->lte($nowIst)) {
             throw ValidationException::withMessages(['scheduled_date' => 'Scheduled date and time must be in the future (Asia/Kolkata).']);
         }
 
+        if ($scheduledAt->lt($nowIst->addHours(3))) {
+            throw ValidationException::withMessages(['scheduled_time' => 'Bookings must be scheduled at least 3 hours in advance (Asia/Kolkata).']);
+        }
+
         $this->assertMistriEligibleForService($mistri, $service, $areaId, $scheduledDate, $scheduledTime);
+        $durationMins = max(30, (int) ($service->estimated_duration_mins ?? 60));
 
         $addonIds = array_values(array_unique(array_map('intval', (array) ($data['addon_ids'] ?? []))));
         $selectedAddons = $this->resolveValidatedServiceAddons($service, $addonIds);
@@ -168,17 +194,39 @@ class BookingService
         $timeoutMinutes = $this->settings->responseTimeoutMinutes();
         $expiresAt = CarbonImmutable::now(config('app.timezone', self::TIMEZONE))->addMinutes($timeoutMinutes);
 
-        $addressSnapshot = is_array($data['address'] ?? null)
-            ? $data['address']
-            : ['line_1' => trim((string) ($data['address_line'] ?? ''))];
+        $addressSnapshot = $verifiedAddress !== null
+            ? [
+                'line_1' => $verifiedAddress->address_line,
+                'address_line' => $verifiedAddress->address_line,
+                'address_type' => $verifiedAddress->address_type,
+                'receiver_name' => $verifiedAddress->recipient_name,
+                'receiver_mobile' => $verifiedAddress->phone,
+                'house_flat_building' => $verifiedAddress->house_flat_building,
+                'street_road' => $verifiedAddress->street_road,
+                'area_locality' => $verifiedAddress->area_locality,
+                'landmark' => $verifiedAddress->landmark,
+                'additional_instructions' => $verifiedAddress->additional_instructions,
+                'city' => $verifiedAddress->city,
+                'state' => $verifiedAddress->state,
+                'pincode' => $verifiedAddress->pincode,
+                'resolved_service_area_name' => $verifiedAddress->serviceArea?->name,
+            ]
+            : (is_array($data['address'] ?? null)
+                ? $data['address']
+                : ['line_1' => trim((string) ($data['address_line'] ?? ''))]);
 
         return DB::transaction(function () use (
             $customer,
+            $customerAddressId,
             $mistri,
             $service,
             $areaId,
+            $customerLat,
+            $customerLng,
+            $distanceKm,
             $scheduledDate,
             $scheduledTime,
+            $durationMins,
             $addressSnapshot,
             $data,
             $basePrice,
@@ -195,36 +243,51 @@ class BookingService
                 MistriProfile::query()->whereKey($mistri->mistriProfile->id)->lockForUpdate()->first();
             }
 
-            $slotConflict = Booking::query()
+            $newStart = CarbonImmutable::parse("{$scheduledDate} {$scheduledTime}", self::TIMEZONE);
+            $newEnd = $newStart->addMinutes($durationMins);
+
+            $activeDayBookings = Booking::query()
                 ->where('mistri_id', $mistri->id)
                 ->whereDate('scheduled_date', $scheduledDate)
-                ->where('scheduled_time', $scheduledTime)
                 ->whereIn('status', [
                     BookingStatus::Pending->value,
                     BookingStatus::Accepted->value,
                     BookingStatus::Confirmed->value,
                     BookingStatus::InProgress->value,
                 ])
-                ->exists();
+                ->get(['scheduled_time', 'estimated_duration_mins']);
+
+            $slotConflict = $activeDayBookings->contains(function (Booking $bk) use ($scheduledDate, $newStart, $newEnd): bool {
+                $bStart = CarbonImmutable::parse("{$scheduledDate} {$bk->scheduled_time}", self::TIMEZONE);
+                $bEnd = $bStart->addMinutes(max(30, (int) ($bk->estimated_duration_mins ?? 60)));
+
+                return $newStart->lt($bEnd) && $newEnd->gt($bStart);
+            });
 
             if ($slotConflict) {
                 throw ValidationException::withMessages([
-                    'scheduled_time' => 'Selected Mistri already has an active booking at this date and time.',
+                    'scheduled_time' => 'Selected Mistri already has an active booking overlapping this date and time.',
                 ]);
             }
 
             $booking = Booking::create([
                 'booking_number' => $this->generateUniqueBookingNumber(),
                 'customer_id' => $customer->id,
+                'customer_address_id' => $customerAddressId,
                 'mistri_id' => $mistri->id,
                 'service_id' => $service->id,
                 'service_area_id' => $areaId,
+                'customer_latitude' => $customerLat,
+                'customer_longitude' => $customerLng,
+                'distance_km_snapshot' => $distanceKm,
+                'is_out_of_area' => false,
                 'status' => BookingStatus::Pending,
                 'is_priority_booking' => app(SubscriptionService::class)->hasBenefit($customer, 'booking_priority'),
                 'scheduled_date' => $scheduledDate,
                 'scheduled_time' => $scheduledTime,
+                'estimated_duration_mins' => $durationMins,
                 'address_snapshot' => $addressSnapshot,
-                'problem_description' => trim((string) $data['problem_description']),
+                'problem_description' => trim((string) ($data['problem_description'] ?? '')),
                 'service_name_snapshot' => $service->name,
                 'pricing_type_snapshot' => $service->pricing_type,
                 'service_base_price_snapshot' => $basePrice,
@@ -291,7 +354,15 @@ class BookingService
                 reuseOpenPending: true
             );
 
-            return $booking->load(['addons', 'attachments', 'statusHistories', 'payments', 'service:id,name', 'mistri:id,name', 'customer:id,name']);
+            $loaded = $booking->load(['addons', 'attachments', 'statusHistories', 'payments', 'service:id,name', 'mistri:id,name', 'customer:id,name']);
+
+            if ($loaded->mistri_id) {
+                DB::afterCommit(function () use ($loaded): void {
+                    app(PartnerBookingNotificationService::class)->notifyNewBooking($loaded, 'created');
+                });
+            }
+
+            return $loaded;
         });
     }
 
@@ -307,6 +378,27 @@ class BookingService
             $profile = MistriProfile::query()->where('user_id', $mistri->id)->first();
             if ($mistri->status !== UserStatus::Active || $profile === null || ! $profile->isVerified()) {
                 throw new AuthorizationException('Your Mistri account must be active and verified to accept bookings.');
+            }
+
+            $blockedService = $profile->servicePrices()
+                ->where('service_id', $booking->service_id)
+                ->where(fn ($q) => $q->where('is_active', false)
+                    ->orWhereIn('status', [\App\Models\MistriServicePrice::STATUS_DISABLED, \App\Models\MistriServicePrice::STATUS_REMOVED]))
+                ->exists();
+            if ($blockedService) {
+                throw ValidationException::withMessages([
+                    'service_id' => 'This service has been disabled or removed from your account by Admin.',
+                ]);
+            }
+
+            $walletAccount = PartnerWalletAccount::query()
+                ->where('partner_id', $mistri->id)
+                ->lockForUpdate()
+                ->first();
+            if ($walletAccount !== null && (float) $walletAccount->outstanding_balance > 0) {
+                throw ValidationException::withMessages([
+                    'status' => "You have an outstanding platform commission balance of ₹{$walletAccount->outstanding_balance}. Clear your outstanding balance to accept new bookings.",
+                ]);
             }
 
             if ($booking->status !== BookingStatus::Pending) {
@@ -327,7 +419,10 @@ class BookingService
                 ->whereIn('status', [
                     BookingStatus::Accepted->value,
                     BookingStatus::Confirmed->value,
+                    BookingStatus::OnTheWay->value,
+                    BookingStatus::Arrived->value,
                     BookingStatus::InProgress->value,
+                    BookingStatus::AwaitingCustomerVerification->value,
                 ])
                 ->exists();
 
@@ -335,27 +430,37 @@ class BookingService
                 throw ValidationException::withMessages(['scheduled_time' => 'You already have an accepted or ongoing booking at this time slot.']);
             }
 
+            $now = now();
             $booking->forceFill([
-                'status' => BookingStatus::Accepted,
-                'accepted_at' => now(),
+                'status' => BookingStatus::Confirmed,
+                'accepted_at' => $now,
+                'confirmed_at' => $now,
             ])->save();
 
             BookingStatusHistory::create([
                 'booking_id' => $booking->id,
                 'from_status' => BookingStatus::Pending->value,
-                'to_status' => BookingStatus::Accepted->value,
+                'to_status' => BookingStatus::Confirmed->value,
                 'changed_by' => $mistri->id,
-                'remarks' => 'Accepted by selected Mistri (awaiting confirmation)',
-                'created_at' => now(),
+                'remarks' => 'Accepted and confirmed by selected Mistri',
+                'created_at' => $now,
             ]);
 
             $this->activityLogger->log(
                 action: 'booking.accepted',
-                summary: "Mistri accepted booking [{$booking->booking_number}]",
+                summary: "Mistri accepted and confirmed booking [{$booking->booking_number}]",
                 actor: $mistri,
                 subject: $booking,
                 oldValues: ['status' => BookingStatus::Pending->value],
-                newValues: ['status' => BookingStatus::Accepted->value],
+                newValues: ['status' => BookingStatus::Confirmed->value],
+            );
+
+            app(BookingOtpService::class)->issueOtp($booking, BookingOtp::PURPOSE_START_JOB);
+
+            $this->notifyCustomerStatus(
+                $booking,
+                'Booking Confirmed',
+                "Your booking {$booking->booking_number} is confirmed! Your Start Job verification code is available in Booking Details."
             );
 
             return $booking->fresh(['addons', 'statusHistories']);
@@ -451,6 +556,183 @@ class BookingService
         });
     }
 
+    public function canStartJourney(Booking $booking): bool
+    {
+        if (! in_array($booking->status, [BookingStatus::Accepted, BookingStatus::Confirmed], true)) {
+            return false;
+        }
+
+        if ($booking->scheduled_date === null || ! $booking->scheduled_time) {
+            return false;
+        }
+
+        $scheduledAt = CarbonImmutable::parse(
+            "{$booking->scheduled_date->toDateString()} {$booking->scheduled_time}",
+            self::TIMEZONE
+        );
+
+        return CarbonImmutable::now(self::TIMEZONE)->gte($scheduledAt->subHours(2));
+    }
+
+    public function startJourney(User $actor, int $bookingId): Booking
+    {
+        return DB::transaction(function () use ($actor, $bookingId): Booking {
+            $booking = Booking::query()->lockForUpdate()->findOrFail($bookingId);
+
+            $isAssignedMistri = $booking->mistri_id === $actor->id && $actor->hasRole('mistri');
+            $isAuthorizedAdmin = $this->isActiveAdminWithPermission($actor, 'bookings.update');
+
+            if (! $isAssignedMistri && ! $isAuthorizedAdmin) {
+                throw new AuthorizationException('Unauthorized to start journey for this booking.');
+            }
+
+            if (! in_array($booking->status, [BookingStatus::Accepted, BookingStatus::Confirmed], true)) {
+                throw ValidationException::withMessages(['status' => 'Only accepted or confirmed bookings can start a journey.']);
+            }
+
+            if (! $this->canStartJourney($booking)) {
+                $scheduledAt = CarbonImmutable::parse(
+                    "{$booking->scheduled_date->toDateString()} {$booking->scheduled_time}",
+                    self::TIMEZONE
+                );
+
+                throw ValidationException::withMessages([
+                    'status' => "Journey can only be started within 2 hours of the scheduled time ({$scheduledAt->format('d M Y, h:i A')} IST).",
+                ]);
+            }
+
+            $fromStatus = $booking->status->value;
+            $booking->forceFill([
+                'status' => BookingStatus::OnTheWay,
+                'journey_started_at' => now(),
+            ])->save();
+
+            BookingStatusHistory::create([
+                'booking_id' => $booking->id,
+                'from_status' => $fromStatus,
+                'to_status' => BookingStatus::OnTheWay->value,
+                'changed_by' => $actor->id,
+                'remarks' => 'Mistri started journey to customer location',
+                'created_at' => now(),
+            ]);
+
+            $this->activityLogger->log(
+                action: 'booking.journey_started',
+                summary: "Mistri started journey for booking [{$booking->booking_number}]",
+                actor: $actor,
+                subject: $booking,
+                oldValues: ['status' => $fromStatus],
+                newValues: ['status' => BookingStatus::OnTheWay->value],
+            );
+
+            $this->notifyCustomerStatus(
+                $booking,
+                'Mistri is on the way',
+                "Your Mistri has started the journey for booking {$booking->booking_number}."
+            );
+
+            return $booking->fresh(['statusHistories']);
+        });
+    }
+
+    public function markArrived(User $actor, int $bookingId): Booking
+    {
+        return DB::transaction(function () use ($actor, $bookingId): Booking {
+            $booking = Booking::query()->lockForUpdate()->findOrFail($bookingId);
+
+            $isAssignedMistri = $booking->mistri_id === $actor->id && $actor->hasRole('mistri');
+            $isAuthorizedAdmin = $this->isActiveAdminWithPermission($actor, 'bookings.update');
+
+            if (! $isAssignedMistri && ! $isAuthorizedAdmin) {
+                throw new AuthorizationException('Unauthorized to mark arrival for this booking.');
+            }
+
+            if ($booking->status !== BookingStatus::OnTheWay) {
+                throw ValidationException::withMessages(['status' => 'Arrival can only be marked after starting the journey.']);
+            }
+
+            $booking->forceFill([
+                'status' => BookingStatus::Arrived,
+                'arrived_at' => now(),
+            ])->save();
+
+            BookingStatusHistory::create([
+                'booking_id' => $booking->id,
+                'from_status' => BookingStatus::OnTheWay->value,
+                'to_status' => BookingStatus::Arrived->value,
+                'changed_by' => $actor->id,
+                'remarks' => 'Mistri arrived at customer location',
+                'created_at' => now(),
+            ]);
+
+            $this->activityLogger->log(
+                action: 'booking.arrived',
+                summary: "Mistri arrived at location for booking [{$booking->booking_number}]",
+                actor: $actor,
+                subject: $booking,
+                oldValues: ['status' => BookingStatus::OnTheWay->value],
+                newValues: ['status' => BookingStatus::Arrived->value],
+            );
+
+            $this->notifyCustomerStatus(
+                $booking,
+                'Mistri has arrived',
+                "Your Mistri has arrived at your service location for booking {$booking->booking_number}."
+            );
+
+            return $booking->fresh(['statusHistories']);
+        });
+    }
+
+    public function startJob(User $actor, int $bookingId): Booking
+    {
+        return DB::transaction(function () use ($actor, $bookingId): Booking {
+            $booking = Booking::query()->lockForUpdate()->findOrFail($bookingId);
+
+            $isAssignedMistri = $booking->mistri_id === $actor->id && $actor->hasRole('mistri');
+            $isAuthorizedAdmin = $this->isActiveAdminWithPermission($actor, 'bookings.update');
+
+            if (! $isAssignedMistri && ! $isAuthorizedAdmin) {
+                throw new AuthorizationException('Unauthorized to start job for this booking.');
+            }
+
+            if ($booking->status !== BookingStatus::Arrived) {
+                throw ValidationException::withMessages(['status' => 'Job can only be started after marking arrival at the customer location.']);
+            }
+
+            $booking->forceFill([
+                'status' => BookingStatus::InProgress,
+                'started_at' => now(),
+            ])->save();
+
+            BookingStatusHistory::create([
+                'booking_id' => $booking->id,
+                'from_status' => BookingStatus::Arrived->value,
+                'to_status' => BookingStatus::InProgress->value,
+                'changed_by' => $actor->id,
+                'remarks' => 'Work started at customer location',
+                'created_at' => now(),
+            ]);
+
+            $this->activityLogger->log(
+                action: 'booking.job_started',
+                summary: "Started job for booking [{$booking->booking_number}]",
+                actor: $actor,
+                subject: $booking,
+                oldValues: ['status' => BookingStatus::Arrived->value],
+                newValues: ['status' => BookingStatus::InProgress->value],
+            );
+
+            $this->notifyCustomerStatus(
+                $booking,
+                'Work Started',
+                "Your Mistri has started work on booking {$booking->booking_number}."
+            );
+
+            return $booking->fresh(['statusHistories']);
+        });
+    }
+
     public function startBooking(User $actor, int $bookingId): Booking
     {
         return DB::transaction(function () use ($actor, $bookingId): Booking {
@@ -463,10 +745,11 @@ class BookingService
                 throw new AuthorizationException('Unauthorized to start this booking.');
             }
 
-            if ($booking->status !== BookingStatus::Confirmed) {
-                throw ValidationException::withMessages(['status' => 'Only confirmed bookings can be started.']);
+            if (! in_array($booking->status, [BookingStatus::Confirmed, BookingStatus::Arrived], true)) {
+                throw ValidationException::withMessages(['status' => 'Only confirmed or arrived bookings can be started.']);
             }
 
+            $fromStatus = $booking->status->value;
             $booking->forceFill([
                 'status' => BookingStatus::InProgress,
                 'started_at' => now(),
@@ -474,7 +757,7 @@ class BookingService
 
             BookingStatusHistory::create([
                 'booking_id' => $booking->id,
-                'from_status' => BookingStatus::Confirmed->value,
+                'from_status' => $fromStatus,
                 'to_status' => BookingStatus::InProgress->value,
                 'changed_by' => $actor->id,
                 'remarks' => 'Service started',
@@ -486,12 +769,245 @@ class BookingService
                 summary: "Started booking [{$booking->booking_number}]",
                 actor: $actor,
                 subject: $booking,
-                oldValues: ['status' => BookingStatus::Confirmed->value],
+                oldValues: ['status' => $fromStatus],
                 newValues: ['status' => BookingStatus::InProgress->value],
+            );
+
+            $this->notifyCustomerStatus(
+                $booking,
+                'Work Started',
+                "Your Mistri has started work on booking {$booking->booking_number}."
             );
 
             return $booking->fresh(['statusHistories']);
         });
+    }
+
+    private function notifyCustomerStatus(Booking $booking, string $title, string $message): void
+    {
+        $idempotencyKey = "booking.{$booking->id}.{$booking->status->value}";
+        if (NotificationDeliveryLog::query()->where('idempotency_key', $idempotencyKey)->exists()) {
+            return;
+        }
+
+        NotificationDeliveryLog::create([
+            'recipient_id' => $booking->customer_id,
+            'recipient_type' => 'customer',
+            'sender_id' => $booking->mistri_id,
+            'channel' => 'in_app',
+            'notification_type' => 'booking_status',
+            'title' => $title,
+            'message' => $message,
+            'status' => 'delivered',
+            'idempotency_key' => $idempotencyKey,
+            'sent_at' => now(),
+            'delivered_at' => now(),
+        ]);
+    }
+
+    public function startJobWithOtp(User $actor, int $bookingId, string $otp): Booking
+    {
+        $preCheck = Booking::query()->findOrFail($bookingId);
+        $isAssignedMistri = $preCheck->mistri_id === $actor->id && $actor->hasRole('mistri');
+        $isAuthorizedAdmin = $this->isActiveAdminWithPermission($actor, 'bookings.update');
+
+        if (! $isAssignedMistri && ! $isAuthorizedAdmin) {
+            throw new AuthorizationException('Unauthorized to start job for this booking.');
+        }
+
+        if ($preCheck->status !== BookingStatus::Arrived) {
+            throw ValidationException::withMessages(['status' => 'Job can only be started after marking arrival at the customer location.']);
+        }
+
+        app(BookingOtpService::class)->verifyAndConsume(
+            $preCheck,
+            $actor,
+            BookingOtp::PURPOSE_START_JOB,
+            $otp
+        );
+
+        return DB::transaction(function () use ($actor, $bookingId): Booking {
+            $booking = Booking::query()->lockForUpdate()->findOrFail($bookingId);
+
+            if ($booking->status !== BookingStatus::Arrived) {
+                throw ValidationException::withMessages(['status' => 'Job can only be started after marking arrival at the customer location.']);
+            }
+
+            $booking->forceFill([
+                'status' => BookingStatus::InProgress,
+                'started_at' => now(),
+            ])->save();
+
+            BookingStatusHistory::create([
+                'booking_id' => $booking->id,
+                'from_status' => BookingStatus::Arrived->value,
+                'to_status' => BookingStatus::InProgress->value,
+                'changed_by' => $actor->id,
+                'remarks' => 'Start Job OTP verified; work started',
+                'created_at' => now(),
+            ]);
+
+            $this->activityLogger->log(
+                action: 'booking.job_started',
+                summary: "Verified Start Job OTP and started booking [{$booking->booking_number}]",
+                actor: $actor,
+                subject: $booking,
+                oldValues: ['status' => BookingStatus::Arrived->value],
+                newValues: ['status' => BookingStatus::InProgress->value],
+            );
+
+            $this->notifyCustomerStatus(
+                $booking,
+                'Work Started',
+                "Your Mistri has started work on booking {$booking->booking_number}."
+            );
+
+            return $booking->fresh(['statusHistories']);
+        });
+    }
+
+    public function requestCompletionVerification(User $actor, int $bookingId): Booking
+    {
+        return DB::transaction(function () use ($actor, $bookingId): Booking {
+            $booking = Booking::query()->lockForUpdate()->findOrFail($bookingId);
+
+            $isAssignedMistri = $booking->mistri_id === $actor->id && $actor->hasRole('mistri');
+            $isAuthorizedAdmin = $this->isActiveAdminWithPermission($actor, 'bookings.update');
+
+            if (! $isAssignedMistri && ! $isAuthorizedAdmin) {
+                throw new AuthorizationException('Unauthorized to request completion for this booking.');
+            }
+
+            if ($booking->status !== BookingStatus::InProgress) {
+                throw ValidationException::withMessages(['status' => 'Completion verification can only be requested while work is in progress.']);
+            }
+
+            $booking->forceFill([
+                'status' => BookingStatus::AwaitingCustomerVerification,
+                'completion_requested_at' => now(),
+            ])->save();
+
+            app(BookingOtpService::class)->issueOtp($booking, BookingOtp::PURPOSE_COMPLETE_JOB, 10);
+
+            BookingStatusHistory::create([
+                'booking_id' => $booking->id,
+                'from_status' => BookingStatus::InProgress->value,
+                'to_status' => BookingStatus::AwaitingCustomerVerification->value,
+                'changed_by' => $actor->id,
+                'remarks' => 'Mistri requested customer completion verification',
+                'created_at' => now(),
+            ]);
+
+            $this->activityLogger->log(
+                action: 'booking.completion_requested',
+                summary: "Mistri requested completion verification for booking [{$booking->booking_number}]",
+                actor: $actor,
+                subject: $booking,
+                oldValues: ['status' => BookingStatus::InProgress->value],
+                newValues: ['status' => BookingStatus::AwaitingCustomerVerification->value],
+            );
+
+            $this->notifyCustomerStatus(
+                $booking,
+                'Awaiting Customer Verification',
+                "Mistri has requested job completion verification for booking {$booking->booking_number}. Check the work and share your Completion Verification Code."
+            );
+
+            return $booking->fresh(['statusHistories']);
+        });
+    }
+
+    public function completeJobWithOtp(User $actor, int $bookingId, string $otp): Booking
+    {
+        $preCheck = Booking::query()->findOrFail($bookingId);
+        $isAssignedMistri = $preCheck->mistri_id === $actor->id && $actor->hasRole('mistri');
+        $isAuthorizedAdmin = $this->isActiveAdminWithPermission($actor, 'bookings.update');
+
+        if (! $isAssignedMistri && ! $isAuthorizedAdmin) {
+            throw new AuthorizationException('Unauthorized to complete this booking.');
+        }
+
+        if ($preCheck->status !== BookingStatus::AwaitingCustomerVerification) {
+            throw ValidationException::withMessages(['status' => 'Booking must be awaiting customer verification before completion.']);
+        }
+
+        app(BookingOtpService::class)->verifyAndConsume(
+            $preCheck,
+            $actor,
+            BookingOtp::PURPOSE_COMPLETE_JOB,
+            $otp
+        );
+
+        return DB::transaction(function () use ($actor, $bookingId): Booking {
+            $booking = Booking::query()->lockForUpdate()->findOrFail($bookingId);
+
+            if ($booking->status !== BookingStatus::AwaitingCustomerVerification) {
+                throw ValidationException::withMessages(['status' => 'Booking must be awaiting customer verification before completion.']);
+            }
+
+            $booking->forceFill([
+                'status' => BookingStatus::Completed,
+                'completed_at' => now(),
+            ])->save();
+
+            MistriProfile::query()
+                ->where('user_id', $booking->mistri_id)
+                ->increment('total_jobs_completed');
+
+            BookingStatusHistory::create([
+                'booking_id' => $booking->id,
+                'from_status' => BookingStatus::AwaitingCustomerVerification->value,
+                'to_status' => BookingStatus::Completed->value,
+                'changed_by' => $actor->id,
+                'remarks' => 'Completion OTP verified; service completed',
+                'created_at' => now(),
+            ]);
+
+            $this->activityLogger->log(
+                action: 'booking.completed',
+                summary: "Verified Completion OTP and completed booking [{$booking->booking_number}]",
+                actor: $actor,
+                subject: $booking,
+                oldValues: ['status' => BookingStatus::AwaitingCustomerVerification->value],
+                newValues: ['status' => BookingStatus::Completed->value],
+            );
+
+            $this->notifyCustomerStatus(
+                $booking,
+                'Work Completed',
+                "Your Mistri has completed booking {$booking->booking_number}."
+            );
+
+            app(PartnerWalletService::class)->settleBookingCommission($booking, $actor);
+
+            return $booking->fresh(['statusHistories', 'commissionLedger']);
+        });
+    }
+
+    public function refreshCustomerOtp(User $customer, int $bookingId, string $purpose): BookingOtp
+    {
+        $booking = Booking::query()->findOrFail($bookingId);
+        if ((int) $booking->customer_id !== (int) $customer->id || ! $customer->hasRole('customer')) {
+            throw new AuthorizationException('Only the booking owner can refresh verification codes.');
+        }
+
+        if ($purpose === BookingOtp::PURPOSE_START_JOB) {
+            if (! in_array($booking->status, [BookingStatus::Confirmed, BookingStatus::OnTheWay, BookingStatus::Arrived], true)) {
+                throw ValidationException::withMessages(['status' => 'Start Job code is no longer active for this booking.']);
+            }
+
+            return app(BookingOtpService::class)->issueOtp($booking, BookingOtp::PURPOSE_START_JOB, 10);
+        }
+
+        if ($purpose === BookingOtp::PURPOSE_COMPLETE_JOB) {
+            if ($booking->status !== BookingStatus::AwaitingCustomerVerification) {
+                throw ValidationException::withMessages(['status' => 'Completion code can only be refreshed while awaiting verification.']);
+            }
+
+            return app(BookingOtpService::class)->issueOtp($booking, BookingOtp::PURPOSE_COMPLETE_JOB, 10);
+        }
+
+        throw ValidationException::withMessages(['purpose' => 'Invalid verification code purpose.']);
     }
 
     public function completeBooking(User $actor, int $bookingId): Booking
@@ -537,7 +1053,15 @@ class BookingService
                 newValues: ['status' => BookingStatus::Completed->value],
             );
 
-            return $booking->fresh(['statusHistories']);
+            $this->notifyCustomerStatus(
+                $booking,
+                'Work Completed',
+                "Your Mistri has completed booking {$booking->booking_number}."
+            );
+
+            app(PartnerWalletService::class)->settleBookingCommission($booking, $actor);
+
+            return $booking->fresh(['statusHistories', 'commissionLedger']);
         });
     }
 
@@ -680,7 +1204,15 @@ class BookingService
                 newValues: ['status' => BookingStatus::Pending->value, 'notes' => "Consent: {$consentMethod}"],
             );
 
-            return $booking->fresh(['reassignments', 'statusHistories', 'mistri:id,name']);
+            $reassigned = $booking->fresh(['reassignments', 'statusHistories', 'mistri:id,name', 'service:id,name']);
+
+            if ($reassigned && $reassigned->mistri_id) {
+                DB::afterCommit(function () use ($reassigned): void {
+                    app(PartnerBookingNotificationService::class)->notifyNewBooking($reassigned, 'assigned');
+                });
+            }
+
+            return $reassigned;
         });
     }
 
@@ -797,6 +1329,12 @@ class BookingService
             throw ValidationException::withMessages(['mistri_id' => 'Selected Mistri is currently unavailable for bookings.']);
         }
 
+        if (app(PartnerWalletService::class)->hasOutstandingBalance($mistri->id)) {
+            throw ValidationException::withMessages([
+                'mistri_id' => 'Selected Mistri is temporarily unavailable due to pending platform commission settlement.',
+            ]);
+        }
+
         $hasCategory = $profile->categories()
             ->where('service_categories.id', $service->category_id)
             ->where('mistri_categories.is_active', true)
@@ -804,6 +1342,16 @@ class BookingService
 
         if (! $hasCategory) {
             throw ValidationException::withMessages(['mistri_id' => 'Selected Mistri is not assigned to this service category.']);
+        }
+
+        $blockedService = $profile->servicePrices()
+            ->where('service_id', $service->id)
+            ->where(fn ($q) => $q->where('is_active', false)
+                ->orWhereIn('status', [\App\Models\MistriServicePrice::STATUS_DISABLED, \App\Models\MistriServicePrice::STATUS_REMOVED]))
+            ->exists();
+
+        if ($blockedService) {
+            throw ValidationException::withMessages(['mistri_id' => 'Selected Mistri is not currently active for this service.']);
         }
 
         $requiredSkills = app(AvailableMistriService::class)->resolveRequiredSkillIds($service);
@@ -818,20 +1366,32 @@ class BookingService
             }
         }
 
-        if ($areaId !== null) {
-            $hasArea = $profile->serviceAreas()
-                ->where('service_areas.id', $areaId)
-                ->where('service_areas.is_active', true)
-                ->exists();
-            if (! $hasArea) {
-                throw ValidationException::withMessages(['service_area_id' => 'Selected Mistri does not serve this area.']);
-            }
+        if ($areaId === null) {
+            throw ValidationException::withMessages(['service_area_id' => 'A verified service area is required for booking.']);
+        }
+
+        $hasArea = $profile->serviceAreas()
+            ->where('service_areas.id', $areaId)
+            ->where('service_areas.is_active', true)
+            ->exists();
+        if (! $hasArea) {
+            throw ValidationException::withMessages(['service_area_id' => 'Selected Mistri does not serve this area.']);
         }
 
         if ($scheduledDate !== null) {
+            $nowIst = CarbonImmutable::now(self::TIMEZONE);
+            $dateObj = CarbonImmutable::parse($scheduledDate, self::TIMEZONE);
+            if ($scheduledTime !== null) {
+                if (CarbonImmutable::parse("{$dateObj->toDateString()} {$scheduledTime}", self::TIMEZONE)->lte($nowIst)) {
+                    throw ValidationException::withMessages(['scheduled_time' => 'Selected time slot is in the past and cannot be booked.']);
+                }
+            } elseif ($dateObj->endOfDay()->lt($nowIst)) {
+                throw ValidationException::withMessages(['scheduled_date' => 'Selected booking date cannot be in the past.']);
+            }
+
             $onLeave = $profile->unavailableDates()
-                ->where('start_date', '<=', $scheduledDate)
-                ->where('end_date', '>=', $scheduledDate)
+                ->whereDate('start_date', '<=', $scheduledDate)
+                ->whereDate('end_date', '>=', $scheduledDate)
                 ->exists();
 
             if ($onLeave) {
@@ -839,16 +1399,12 @@ class BookingService
             }
 
             if ($scheduledTime !== null && $profile->availabilities()->exists()) {
-                $dayOfWeek = CarbonImmutable::parse($scheduledDate, self::TIMEZONE)->dayOfWeek;
-                $hasSlot = $profile->availabilities()
-                    ->where('day_of_week', $dayOfWeek)
-                    ->where('is_active', true)
-                    ->where('start_time', '<=', $scheduledTime)
-                    ->where('end_time', '>=', $scheduledTime)
-                    ->exists();
-
-                if (! $hasSlot) {
-                    throw ValidationException::withMessages(['scheduled_time' => 'Selected Mistri is not available at this scheduled time.']);
+                $slotCheck = app(AvailableMistriService::class)->availableSlotsForDate($profile, $scheduledDate, $service);
+                $hhmm = substr($scheduledTime, 0, 5);
+                if (! $slotCheck['available'] || ! in_array($hhmm, $slotCheck['slots'], true)) {
+                    throw ValidationException::withMessages([
+                        'scheduled_time' => $slotCheck['reason'] ?? 'Selected Mistri is not available at this scheduled time.',
+                    ]);
                 }
             }
         }

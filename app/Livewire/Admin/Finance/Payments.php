@@ -71,6 +71,7 @@ class Payments extends Component
     public function render(): View
     {
         $query = Payment::query()
+            ->where('payment_purpose', 'booking')
             ->with(['booking:id,booking_number,service_name_snapshot,status', 'customer:id,name,phone', 'mistri:id,name'])
             ->latest('id');
 

@@ -36,6 +36,7 @@
                         <th class="px-4 py-3 text-left">Service Area</th>
                         <th class="px-4 py-3 text-left">City / State</th>
                         <th class="px-4 py-3 text-left">Pincode</th>
+                        <th class="px-4 py-3 text-left">GPS Center</th>
                         <th class="px-4 py-3 text-right">Radius (km)</th>
                         <th class="px-4 py-3 text-center">Assigned Mistris</th>
                         <th class="px-4 py-3 text-left">Status</th>
@@ -48,6 +49,15 @@
                             <td class="px-4 py-3 font-semibold text-[#092D55]">{{ $area->name }}</td>
                             <td class="px-4 py-3 text-slate-700">{{ $area->city?->name }}, {{ $area->city?->state }}</td>
                             <td class="px-4 py-3 font-mono text-slate-600">{{ $area->pincode ?: '—' }}</td>
+                            <td class="px-4 py-3 text-xs">
+                                @if ($area->latitude !== null && $area->longitude !== null)
+                                    <span class="font-mono text-slate-700">{{ number_format((float) $area->latitude, 4) }}, {{ number_format((float) $area->longitude, 4) }}</span>
+                                @elseif ($area->is_active)
+                                    <span class="inline-flex rounded-full bg-amber-50 border border-amber-200 px-2 py-0.5 text-[10px] font-semibold text-amber-800">GPS Missing</span>
+                                @else
+                                    <span class="text-slate-400">Not set</span>
+                                @endif
+                            </td>
                             <td class="px-4 py-3 text-right">{{ $area->radius_km }}</td>
                             <td class="px-4 py-3 text-center">
                                 <button type="button" wire:click="viewMistris({{ $area->id }})" class="rounded-full bg-[#EEF5FF] text-[#2563EB] px-2.5 py-0.5 font-semibold hover:underline cursor-pointer">
@@ -66,7 +76,7 @@
                         </tr>
                     @empty
                         <tr>
-                            <td colspan="7" class="px-4 py-8 text-center text-slate-500">No service areas found.</td>
+                            <td colspan="8" class="px-4 py-8 text-center text-slate-500">No service areas found.</td>
                         </tr>
                     @endforelse
                 </tbody>
@@ -104,16 +114,19 @@
                         <div>
                             <label class="block text-xs font-medium text-slate-600 mb-1">Radius (km)</label>
                             <input type="number" step="0.5" wire:model="radiusKm" class="w-full rounded-lg border-slate-300 text-sm" />
+                            @error('radiusKm') <span class="text-xs text-rose-600">{{ $message }}</span> @enderror
                         </div>
                     </div>
                     <div class="grid grid-cols-2 gap-3">
                         <div>
                             <label class="block text-xs font-medium text-slate-600 mb-1">Latitude (Optional)</label>
-                            <input type="text" wire:model="latitude" class="w-full rounded-lg border-slate-300 text-sm" />
+                            <input type="text" wire:model="latitude" placeholder="e.g. 23.1786" class="w-full rounded-lg border-slate-300 text-sm" />
+                            @error('latitude') <span class="text-xs text-rose-600">{{ $message }}</span> @enderror
                         </div>
                         <div>
                             <label class="block text-xs font-medium text-slate-600 mb-1">Longitude (Optional)</label>
-                            <input type="text" wire:model="longitude" class="w-full rounded-lg border-slate-300 text-sm" />
+                            <input type="text" wire:model="longitude" placeholder="e.g. 88.5612" class="w-full rounded-lg border-slate-300 text-sm" />
+                            @error('longitude') <span class="text-xs text-rose-600">{{ $message }}</span> @enderror
                         </div>
                     </div>
                     <label class="inline-flex items-center gap-2 text-sm">

@@ -6,6 +6,7 @@ use App\Models\Booking;
 use App\Models\City;
 use App\Models\ServiceArea;
 use App\Models\User;
+use App\Services\Location\LocationResolutionService;
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
@@ -197,9 +198,32 @@ class LocationManagementService
         $cityId = (int) $data['city_id'];
         $name = trim((string) $data['name']);
         $pincode = isset($data['pincode']) && trim((string) $data['pincode']) !== '' ? trim((string) $data['pincode']) : null;
-        $latitude = isset($data['latitude']) && $data['latitude'] !== '' ? (float) $data['latitude'] : null;
-        $longitude = isset($data['longitude']) && $data['longitude'] !== '' ? (float) $data['longitude'] : null;
-        $radiusKm = isset($data['radius_km']) && $data['radius_km'] !== '' ? round((float) $data['radius_km'], 2) : 5.00;
+        $rawLat = $data['latitude'] ?? null;
+        $rawLng = $data['longitude'] ?? null;
+        $hasLat = $rawLat !== null && trim((string) $rawLat) !== '';
+        $hasLng = $rawLng !== null && trim((string) $rawLng) !== '';
+
+        if ($hasLat xor $hasLng) {
+            throw ValidationException::withMessages([
+                $hasLat ? 'longitude' : 'latitude' => 'Both latitude and longitude must be provided together.',
+            ]);
+        }
+
+        $latitude = null;
+        $longitude = null;
+        if ($hasLat && $hasLng) {
+            $validatedCoords = app(LocationResolutionService::class)->validateCoordinates($rawLat, $rawLng);
+            $latitude = $validatedCoords['latitude'];
+            $longitude = $validatedCoords['longitude'];
+        }
+
+        $rawRadius = $data['radius_km'] ?? 5.00;
+        if (! is_numeric($rawRadius) || (float) $rawRadius <= 0 || (float) $rawRadius > 100) {
+            throw ValidationException::withMessages([
+                'radius_km' => 'Service radius must be greater than 0 and at most 100 km.',
+            ]);
+        }
+        $radiusKm = round((float) $rawRadius, 2);
         $isActive = array_key_exists('is_active', $data) ? (bool) $data['is_active'] : true;
 
         $duplicate = ServiceArea::query()

@@ -115,10 +115,10 @@ class Phase2ReviewsTest extends TestCase
         // Invalid rating rejected
         $this->postJson("/api/v1/customer/bookings/{$completedBooking1->id}/review", ['rating' => 6])->assertStatus(422);
 
-        // Submit valid review 1 (5 stars) & 2 (3 stars)
+        // Submit valid review 1 (5 stars) & 2 (3 stars) -> auto-published immediately
         $r1 = $this->postJson("/api/v1/customer/bookings/{$completedBooking1->id}/review", [
             'rating' => 5,
-            'comment' => 'Great work!',
+            'comment' => 'Great work! Very clean service.',
             'dimensions' => ['punctuality' => 5, 'quality' => 5],
         ])->assertStatus(201);
         $reviewId1 = (int) $r1->json('data.id');
@@ -128,35 +128,26 @@ class Phase2ReviewsTest extends TestCase
 
         $r2 = $this->postJson("/api/v1/customer/bookings/{$completedBooking2->id}/review", [
             'rating' => 3,
-            'comment' => 'Average work.',
+            'comment' => 'Average work, could be better.',
         ])->assertStatus(201);
         $reviewId2 = (int) $r2->json('data.id');
 
         // Customer lists own reviews
         $this->getJson('/api/v1/customer/reviews')->assertOk()->assertJsonPath('data.total', 2);
 
-        // Before approval, Mistri approved rating summary is 0
+        // Immediately after submission, Mistri approved rating summary is (5+3)/2 = 4.00, total=2
         Sanctum::actingAs($mistri1, ['mistri']);
         $this->getJson('/api/v1/mistri/reviews/summary')->assertOk()
-            ->assertJsonPath('data.total_reviews', 0)
-            ->assertJsonPath('data.average_rating', 0);
+            ->assertJsonPath('data.total_reviews', 2)
+            ->assertJsonPath('data.average_rating', 4);
 
-        // Admin moderates: reject without reason fails; approve review1 -> Mistri gets in-app notification & avg=5.00
-        Sanctum::actingAs($admin, ['admin']);
-        $this->postJson("/api/v1/admin/reviews/{$reviewId2}/moderate", ['action' => 'reject'])->assertStatus(422);
-        $this->postJson("/api/v1/admin/reviews/{$reviewId1}/moderate", ['action' => 'approve'])->assertOk();
-
-        $profile1->refresh();
-        $this->assertSame('5.00', (string) $profile1->avg_rating);
-        $this->assertSame(1, $profile1->total_reviews);
-
-        // Approve review2 -> avg becomes (5+3)/2 = 4.00, total=2
-        $this->postJson("/api/v1/admin/reviews/{$reviewId2}/moderate", ['action' => 'approve'])->assertOk();
         $profile1->refresh();
         $this->assertSame('4.00', (string) $profile1->avg_rating);
         $this->assertSame(2, $profile1->total_reviews);
 
-        // Flag review2 with reason -> excluded from approved aggregates -> avg returns to 5.00, total=1
+        // Admin moderates: reject without reason fails; flag review2 with reason -> excluded from approved aggregates -> avg returns to 5.00, total=1
+        Sanctum::actingAs($admin, ['admin']);
+        $this->postJson("/api/v1/admin/reviews/{$reviewId2}/moderate", ['action' => 'reject'])->assertStatus(422);
         $this->postJson("/api/v1/admin/reviews/{$reviewId2}/moderate", [
             'action' => 'flag',
             'reason' => 'Needs verification',
@@ -183,7 +174,6 @@ class Phase2ReviewsTest extends TestCase
             ->call('switchTab', 'history')
             ->assertSee('Needs verification');
 
-        $this->assertTrue(ActivityLog::query()->where('action', 'review.approved')->exists());
         $this->assertTrue(ActivityLog::query()->where('action', 'review.flagged')->exists());
     }
 }

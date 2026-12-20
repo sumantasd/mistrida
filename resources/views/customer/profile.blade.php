@@ -3,15 +3,8 @@
 @section('content')
     @php
         $user = auth()->user();
-        $initials = collect(explode(' ', trim((string) ($user?->name ?? 'C'))))
-            ->filter()
-            ->take(2)
-            ->map(fn ($part) => strtoupper(substr($part, 0, 1)))
-            ->implode('') ?: 'C';
-
-        $avatarUrl = ! empty($user?->avatar_path)
-            ? app(\App\Services\Media\MediaStorageService::class)->publicUrl($user->avatar_path)
-            : null;
+        $initials = \App\Support\CustomerAvatar::initials($user);
+        $avatarUrl = \App\Support\CustomerAvatar::url($user);
     @endphp
 
     <div class="bg-[#F5F8FC] border-t border-slate-100 min-h-[70vh]">
@@ -33,6 +26,10 @@
                         <p class="text-[11px] text-white/65 truncate mt-0.5">{{ $user->email }}</p>
                     @endif
                 </div>
+                <a href="{{ route('customer.profile.edit') }}"
+                   class="shrink-0 rounded-xl bg-[#FF6B00] hover:bg-[#e55f00] px-3 py-2 text-xs font-bold text-white shadow-xs transition">
+                    Edit Profile
+                </a>
             </section>
 
             {{-- Group 1: ACCOUNT --}}
@@ -193,13 +190,22 @@
                     </div>
                 </div>
 
-                <a href="{{ route('website.services') }}"
-                   class="relative z-10 shrink-0 inline-flex items-center justify-center gap-2 rounded-xl bg-[#FF6B00] hover:bg-[#e55f00] px-5 py-3 text-sm font-extrabold text-white shadow-sm transition">
-                    <span>Book New Service</span>
-                    <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24" aria-hidden="true">
-                        <path stroke-linecap="round" stroke-linejoin="round" d="M13.5 4.5L21 12m0 0l-7.5 7.5M21 12H3"/>
-                    </svg>
-                </a>
+                <div class="relative z-10 shrink-0 flex items-center gap-3">
+                    <a href="{{ route('customer.profile.edit') }}"
+                       class="inline-flex items-center justify-center gap-2 rounded-xl bg-white/10 hover:bg-white/20 border border-white/20 px-4 py-3 text-sm font-bold text-white transition">
+                        <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true">
+                            <path stroke-linecap="round" stroke-linejoin="round" d="M16.862 4.487l1.687-1.688a1.875 1.875 0 112.652 2.652L10.582 16.07a4.5 4.5 0 01-1.897 1.13L6 18l.8-2.685a4.5 4.5 0 011.13-1.897l8.932-8.931z"/>
+                        </svg>
+                        <span>Edit Profile</span>
+                    </a>
+                    <a href="{{ route('website.services') }}"
+                       class="inline-flex items-center justify-center gap-2 rounded-xl bg-[#FF6B00] hover:bg-[#e55f00] px-5 py-3 text-sm font-extrabold text-white shadow-sm transition">
+                        <span>Book New Service</span>
+                        <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24" aria-hidden="true">
+                            <path stroke-linecap="round" stroke-linejoin="round" d="M13.5 4.5L21 12m0 0l-7.5 7.5M21 12H3"/>
+                        </svg>
+                    </a>
+                </div>
             </section>
 
             {{-- Account Dashboard Menu (2-Column Grid) --}}

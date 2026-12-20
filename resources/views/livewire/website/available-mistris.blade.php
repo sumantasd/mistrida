@@ -348,7 +348,6 @@
                     @endif
 
                     {{-- Location & Availability --}}
-                    @if ($areaLabel !== '' || $profile->is_available)
                         <div class="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs">
                             @if ($areaLabel !== '')
                                 <span class="inline-flex items-center gap-1 text-slate-600 font-medium">
@@ -364,9 +363,13 @@
                                     <span class="w-2 h-2 rounded-full bg-emerald-500"></span>
                                     <span>Available Today</span>
                                 </span>
+                            @else
+                                <span class="inline-flex items-center gap-1.5 text-amber-700 font-semibold">
+                                    <span class="w-2 h-2 rounded-full bg-amber-500"></span>
+                                    <span>Currently Paused</span>
+                                </span>
                             @endif
                         </div>
-                    @endif
 
                     {{-- Footer: Mistri-Specific Price + Details + Book Now --}}
                     <div class="pt-3 border-t border-slate-100 flex items-center justify-between gap-3">
@@ -405,9 +408,21 @@
         @endif
     @else
         <div class="rounded-2xl bg-white border border-slate-200/80 p-8 sm:p-10 text-center space-y-3 shadow-xs">
-            <p class="text-base font-extrabold text-[#0A2540]">No eligible Mistris found</p>
+            <p class="text-base font-extrabold text-[#0A2540]">
+                @if (! ($locationContext['in_coverage'] ?? false))
+                    No service provider available in this location.
+                @else
+                    No eligible Mistris found
+                @endif
+            </p>
             <p class="text-xs sm:text-sm text-slate-500 max-w-md mx-auto">
-                No verified professionals matched your current filters for {{ $service->name }}.
+                @if (! ($locationContext['has_location'] ?? false))
+                    Please select or detect your location from the header to view available professionals.
+                @elseif (! ($locationContext['in_coverage'] ?? false))
+                    {{ $locationContext['message'] ?? 'No service provider available in this location.' }}
+                @else
+                    No verified professionals matched your current filters for {{ $service->name }}.
+                @endif
             </p>
             <div class="flex flex-wrap items-center justify-center gap-2.5 pt-1">
                 @if ($activeFilterCount > 0)

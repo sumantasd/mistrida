@@ -16,6 +16,8 @@ class Payment extends Model
         'payment_purpose',
         'booking_id',
         'customer_subscription_id',
+        'partner_subscription_id',
+        'partner_wallet_recharge_id',
         'customer_id',
         'mistri_id',
         'payment_method',
@@ -55,6 +57,16 @@ class Payment extends Model
     public function customerSubscription(): BelongsTo
     {
         return $this->belongsTo(CustomerSubscription::class, 'customer_subscription_id');
+    }
+
+    public function partnerSubscription(): BelongsTo
+    {
+        return $this->belongsTo(PartnerSubscription::class, 'partner_subscription_id');
+    }
+
+    public function partnerWalletRecharge(): BelongsTo
+    {
+        return $this->belongsTo(PartnerWalletRecharge::class, 'partner_wallet_recharge_id');
     }
 
     public function customer(): BelongsTo

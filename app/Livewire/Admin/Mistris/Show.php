@@ -5,8 +5,10 @@ namespace App\Livewire\Admin\Mistris;
 use App\Enums\UserStatus;
 use App\Models\User;
 use App\Services\Admin\MistriManagementService;
+use App\Services\Admin\PartnerChangeRequestService;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Validation\Rule;
+use Illuminate\Validation\ValidationException;
 use Illuminate\View\View;
 use Livewire\Component;
 
@@ -32,7 +34,18 @@ class Show extends Component
 
     public string $statusTargetValue = '';
 
+    /** @var array<int, string> */
+    public array $skillRejectionReasons = [];
+
+    /** @var array<int, string> */
+    public array $changeRequestRejectReasons = [];
+
+    /** @var array<int, string> */
+    public array $serviceActionReasons = [];
+
     public ?string $flashSuccess = null;
+
+    public ?string $flashError = null;
 
     public function mount(int $mistriId, MistriManagementService $service): void
     {
@@ -91,6 +104,92 @@ class Show extends Component
 
         $this->flashSuccess = "Mistri account is now {$statusEnum->value}.";
         $this->showStatusConfirmModal = false;
+    }
+
+    public function verifySkill(int $skillId, MistriManagementService $service): void
+    {
+        $this->flashError = null;
+        $mistri = $service->findMistriForActor($this->actor(), $this->mistriId);
+        if (! $mistri->mistriProfile) {
+            return;
+        }
+        $service->verifySkill($this->actor(), $mistri->mistriProfile->id, $skillId);
+        $this->flashSuccess = 'Skill claim verified.';
+    }
+
+    public function rejectSkill(int $skillId, MistriManagementService $service): void
+    {
+        $this->flashError = null;
+        $mistri = $service->findMistriForActor($this->actor(), $this->mistriId);
+        if (! $mistri->mistriProfile) {
+            return;
+        }
+        try {
+            $service->rejectSkill($this->actor(), $mistri->mistriProfile->id, $skillId, $this->skillRejectionReasons[$skillId] ?? '');
+            unset($this->skillRejectionReasons[$skillId]);
+            $this->flashSuccess = 'Skill claim rejected.';
+        } catch (ValidationException $e) {
+            $this->flashError = collect($e->errors())->flatten()->first() ?? $e->getMessage();
+        }
+    }
+
+    public function approveChangeRequest(int $requestId, PartnerChangeRequestService $service): void
+    {
+        $this->flashError = null;
+        try {
+            $service->approveRequest($this->actor(), $requestId);
+            $this->flashSuccess = 'Partner change request approved.';
+        } catch (ValidationException $e) {
+            $this->flashError = collect($e->errors())->flatten()->first() ?? $e->getMessage();
+        }
+    }
+
+    public function rejectChangeRequest(int $requestId, PartnerChangeRequestService $service): void
+    {
+        $this->flashError = null;
+        try {
+            $service->rejectRequest($this->actor(), $requestId, $this->changeRequestRejectReasons[$requestId] ?? '');
+            unset($this->changeRequestRejectReasons[$requestId]);
+            $this->flashSuccess = 'Partner change request rejected.';
+        } catch (ValidationException $e) {
+            $this->flashError = collect($e->errors())->flatten()->first() ?? $e->getMessage();
+        }
+    }
+
+    public function disableService(int $serviceId, MistriManagementService $service): void
+    {
+        $this->flashError = null;
+        try {
+            $service->disablePartnerService($this->actor(), $this->mistriId, $serviceId, $this->serviceActionReasons[$serviceId] ?? '');
+            unset($this->serviceActionReasons[$serviceId]);
+            $this->flashSuccess = 'Partner service disabled. New bookings for this service are blocked.';
+        } catch (ValidationException $e) {
+            $this->flashError = collect($e->errors())->flatten()->first() ?? $e->getMessage();
+        }
+    }
+
+    public function enableService(int $serviceId, MistriManagementService $service): void
+    {
+        $this->flashError = null;
+        try {
+            $service->enablePartnerService($this->actor(), $this->mistriId, $serviceId, $this->serviceActionReasons[$serviceId] ?? null);
+            unset($this->serviceActionReasons[$serviceId]);
+            $this->flashSuccess = 'Partner service enabled.';
+        } catch (ValidationException $e) {
+            $this->flashError = collect($e->errors())->flatten()->first() ?? $e->getMessage();
+        }
+    }
+
+    public function removeService(int $serviceId, MistriManagementService $service): void
+    {
+        $this->flashError = null;
+        try {
+            $service->removePartnerService($this->actor(), $this->mistriId, $serviceId, $this->serviceActionReasons[$serviceId] ?? '');
+            unset($this->serviceActionReasons[$serviceId]);
+            $this->flashSuccess = 'Partner service association removed. Global service and historical bookings remain intact.';
+        } catch (ValidationException $e) {
+            $this->flashError = collect($e->errors())->flatten()->first() ?? $e->getMessage();
+        }
     }
 
     public function closeModals(): void

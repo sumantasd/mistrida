@@ -7,6 +7,7 @@ use App\Enums\MistriVerificationStatus;
 use App\Enums\UserStatus;
 use App\Models\MistriProfile;
 use App\Models\MistriServicePrice;
+use App\Models\PartnerSubscription;
 use App\Models\Service;
 use App\Models\Skill;
 use App\Models\User;
@@ -39,6 +40,8 @@ class AvailableMistriService
         ?int $serviceAreaId = null,
         ?string $scheduledDate = null,
         ?string $scheduledTime = null,
+        ?int $cityId = null,
+        bool $enforceLocation = false,
     ): Builder {
         $service->loadMissing(['category', 'subcategory']);
 
@@ -50,39 +53,54 @@ class AvailableMistriService
             return MistriProfile::query()->whereRaw('1 = 0');
         }
 
+        $hasLocationFilter = ($serviceAreaId !== null && $serviceAreaId > 0)
+            || ($cityId !== null && $cityId > 0)
+            || ($cityFilter !== null && trim($cityFilter) !== '');
+
+        if ($enforceLocation && ! $hasLocationFilter) {
+            return MistriProfile::query()->whereRaw('1 = 0');
+        }
+
         $matchingSkillIds = $this->resolveRequiredSkillIds($service);
 
         return MistriProfile::query()
             ->where('mistri_profiles.verification_status', MistriVerificationStatus::Verified->value)
-            ->where('mistri_profiles.is_available', true)
             ->whereHas('user', fn ($u) => $u
                 ->where('users.status', UserStatus::Active->value)
-                ->whereHas('roles', fn ($r) => $r->where('name', 'mistri')))
+                ->whereHas('roles', fn ($r) => $r->where('name', 'mistri'))
+                ->whereDoesntHave('walletAccount', fn ($w) => $w->where('outstanding_balance', '>', 0)))
             ->whereHas('categories', fn ($c) => $c
                 ->where('service_categories.id', $service->category_id)
                 ->where('mistri_categories.is_active', true))
+            ->whereDoesntHave('servicePrices', fn ($sp) => $sp
+                ->where('service_id', $service->id)
+                ->where(fn ($q) => $q->where('is_active', false)
+                    ->orWhereIn('status', [MistriServicePrice::STATUS_DISABLED, MistriServicePrice::STATUS_REMOVED])))
             ->when($matchingSkillIds->isNotEmpty(), function ($q) use ($matchingSkillIds): void {
                 $q->whereHas('skills', fn ($s) => $s
                     ->whereIn('skills.id', $matchingSkillIds)
                     ->where('skills.is_active', true));
             })
-            ->whereHas('serviceAreas', function ($sa) use ($cityFilter, $serviceAreaId): void {
+            ->whereHas('serviceAreas', function ($sa) use ($cityFilter, $serviceAreaId, $cityId): void {
                 $sa->where('service_areas.is_active', true)
                     ->when($serviceAreaId !== null && $serviceAreaId > 0, fn ($q) => $q->where('service_areas.id', $serviceAreaId))
-                    ->whereHas('city', function ($c) use ($cityFilter): void {
+                    ->whereHas('city', function ($c) use ($cityFilter, $cityId): void {
                         $c->where('cities.is_active', true);
-                        if ($cityFilter !== null && trim($cityFilter) !== '') {
+                        if ($cityId !== null && $cityId > 0) {
+                            $c->where('cities.id', $cityId);
+                        } elseif ($cityFilter !== null && trim($cityFilter) !== '') {
                             $cityName = trim(explode(',', $cityFilter)[0]);
                             $c->whereRaw('LOWER(cities.name) = ?', [strtolower($cityName)]);
                         }
                     });
             })
             ->when($scheduledDate !== null && trim($scheduledDate) !== '', function ($q) use ($scheduledDate, $scheduledTime): void {
+                $q->where('mistri_profiles.is_available', true);
                 $dateStr = CarbonImmutable::parse($scheduledDate, self::TIMEZONE)->toDateString();
 
                 $q->whereDoesntHave('unavailableDates', fn ($u) => $u
-                    ->where('start_date', '<=', $dateStr)
-                    ->where('end_date', '>=', $dateStr));
+                    ->whereDate('start_date', '<=', $dateStr)
+                    ->whereDate('end_date', '>=', $dateStr));
 
                 if ($scheduledTime !== null && trim($scheduledTime) !== '') {
                     $dayOfWeek = CarbonImmutable::parse($dateStr, self::TIMEZONE)->dayOfWeek;
@@ -132,6 +150,8 @@ class AvailableMistriService
             $service,
             $filters['city'] ?? null,
             $filters['service_area_id'] ?? null,
+            cityId: isset($filters['city_id']) ? (int) $filters['city_id'] : null,
+            enforceLocation: (bool) ($filters['enforce_location'] ?? false),
         )->with([
             'user:id,name,avatar_path,status',
             'serviceAreas' => fn ($q) => $q->where('service_areas.is_active', true)->with('city:id,name,state'),
@@ -150,6 +170,19 @@ class AvailableMistriService
             $query->where('mistri_profiles.experience_years', '>=', (int) $filters['min_experience']);
         }
 
+        if (! empty($filters['available_only'])) {
+            $query->where('mistri_profiles.is_available', true);
+        }
+
+        $nowSql = now()->toDateTimeString();
+        $subscriptionBoostSql = "(CASE WHEN EXISTS (
+            SELECT 1 FROM partner_subscriptions ps
+            WHERE ps.partner_id = mistri_profiles.user_id
+              AND ps.status = 'active'
+              AND (ps.ends_at IS NULL OR ps.ends_at > ?)
+              AND (ps.search_priority_snapshot = 1 OR ps.profile_visibility_boost_snapshot = 1)
+        ) THEN 0.50 ELSE 0.00 END)";
+
         $sort = (string) ($filters['sort'] ?? 'recommended');
         match ($sort) {
             'highest_rated' => $query->orderByDesc('mistri_profiles.avg_rating')->orderByDesc('mistri_profiles.total_reviews'),
@@ -160,16 +193,35 @@ class AvailableMistriService
             'highest_price' => $query->orderByRaw('CASE WHEN configured_service_price IS NULL THEN 1 ELSE 0 END')
                 ->orderByDesc('configured_service_price')
                 ->orderByDesc('mistri_profiles.avg_rating'),
-            default => $query->orderByDesc('mistri_profiles.avg_rating')
+            default => $query->orderByRaw(
+                '(COALESCE(mistri_profiles.avg_rating, 0) + (CASE WHEN COALESCE(mistri_profiles.experience_years, 0) * 0.05 > 0.50 THEN 0.50 ELSE COALESCE(mistri_profiles.experience_years, 0) * 0.05 END) + (CASE WHEN COALESCE(mistri_profiles.total_jobs_completed, 0) * 0.02 > 0.50 THEN 0.50 ELSE COALESCE(mistri_profiles.total_jobs_completed, 0) * 0.02 END) + '.$subscriptionBoostSql.') DESC',
+                [$nowSql]
+            )
+                ->orderByDesc('mistri_profiles.avg_rating')
                 ->orderByDesc('mistri_profiles.total_jobs_completed')
                 ->orderByDesc('mistri_profiles.experience_years'),
         };
 
         $paginator = $query->paginate($perPage);
 
-        $paginator->getCollection()->each(function (MistriProfile $profile): void {
+        $partnerUserIds = $paginator->getCollection()->pluck('user_id')->filter()->unique()->values()->all();
+        $activePartnerSubs = empty($partnerUserIds)
+            ? collect()
+            : PartnerSubscription::query()
+                ->whereIn('partner_id', $partnerUserIds)
+                ->where('status', 'active')
+                ->where(function ($q): void {
+                    $q->whereNull('ends_at')->orWhere('ends_at', '>', now());
+                })
+                ->get()
+                ->keyBy('partner_id');
+
+        $paginator->getCollection()->each(function (MistriProfile $profile) use ($activePartnerSubs): void {
             $priceRow = $profile->servicePrices->first();
             $profile->setAttribute('service_specific_price', $priceRow !== null ? (float) $priceRow->price : null);
+            $sub = $activePartnerSubs->get($profile->user_id);
+            $profile->setAttribute('featured_badge', (bool) ($sub?->featured_badge_snapshot ?? false));
+            $profile->setAttribute('premium_badge', (bool) ($sub?->premium_badge_snapshot ?? false));
         });
 
         $lat = isset($filters['latitude']) && is_numeric($filters['latitude']) ? (float) $filters['latitude'] : null;
@@ -189,9 +241,20 @@ class AvailableMistriService
         return $paginator;
     }
 
-    public function startingAtPriceForService(Service $service, ?string $cityFilter = null, ?int $serviceAreaId = null): ?float
-    {
-        $eligibleIds = $this->eligibleQuery($service, $cityFilter, $serviceAreaId)->pluck('mistri_profiles.id');
+    public function startingAtPriceForService(
+        Service $service,
+        ?string $cityFilter = null,
+        ?int $serviceAreaId = null,
+        ?int $cityId = null,
+        bool $enforceLocation = false,
+    ): ?float {
+        $eligibleIds = $this->eligibleQuery(
+            $service,
+            $cityFilter,
+            $serviceAreaId,
+            cityId: $cityId,
+            enforceLocation: $enforceLocation,
+        )->pluck('mistri_profiles.id');
         if ($eligibleIds->isEmpty()) {
             return null;
         }
@@ -212,10 +275,144 @@ class AvailableMistriService
         ?int $serviceAreaId = null,
         ?string $scheduledDate = null,
         ?string $scheduledTime = null,
+        ?int $cityId = null,
+        ?string $cityFilter = null,
+        bool $enforceLocation = false,
     ): bool {
-        return $this->eligibleQuery($service, null, $serviceAreaId, $scheduledDate, $scheduledTime)
+        return $this->eligibleQuery(
+            $service,
+            $cityFilter,
+            $serviceAreaId,
+            $scheduledDate,
+            $scheduledTime,
+            $cityId,
+            $enforceLocation,
+        )
             ->where('mistri_profiles.id', $profile->id)
             ->exists();
+    }
+
+    /**
+     * Compute bookable 2-hour interval slots for a Partner on a given date (Asia/Kolkata),
+     * enforcing 3-hour minimum advance booking, working hours, service duration, leave, and active booking overlaps.
+     *
+     * @return array{available: bool, reason: ?string, slots: list<string>}
+     */
+    public function availableSlotsForDate(MistriProfile $profile, string $date, ?Service $service = null): array
+    {
+        if (! $profile->isVerified() || $profile->user?->status !== UserStatus::Active) {
+            return [
+                'available' => false,
+                'reason' => 'Partner is not currently active or verified.',
+                'slots' => [],
+            ];
+        }
+
+        if (! $profile->is_available) {
+            return [
+                'available' => false,
+                'reason' => 'Partner is currently paused and not accepting new bookings.',
+                'slots' => [],
+            ];
+        }
+
+        $nowIst = CarbonImmutable::now(self::TIMEZONE);
+        $minAdvanceAt = $nowIst->addHours(3);
+        $targetDate = CarbonImmutable::parse($date, self::TIMEZONE)->startOfDay();
+        $dateStr = $targetDate->toDateString();
+
+        if ($targetDate->lt($nowIst->startOfDay())) {
+            return [
+                'available' => false,
+                'reason' => 'No available time slots for past dates.',
+                'slots' => [],
+            ];
+        }
+
+        $onLeave = $profile->unavailableDates()
+            ->whereDate('start_date', '<=', $dateStr)
+            ->whereDate('end_date', '>=', $dateStr)
+            ->exists();
+
+        if ($onLeave) {
+            return [
+                'available' => false,
+                'reason' => 'Partner is on leave on this date.',
+                'slots' => [],
+            ];
+        }
+
+        $daySlots = $profile->availabilities()
+            ->where('day_of_week', $targetDate->dayOfWeek)
+            ->where('is_active', true)
+            ->orderBy('start_time')
+            ->get();
+
+        if ($daySlots->isEmpty()) {
+            return [
+                'available' => false,
+                'reason' => 'No available time slots',
+                'slots' => [],
+            ];
+        }
+
+        $activeStatuses = [
+            BookingStatus::Pending->value,
+            BookingStatus::Accepted->value,
+            BookingStatus::Confirmed->value,
+            BookingStatus::OnTheWay->value,
+            BookingStatus::Arrived->value,
+            BookingStatus::InProgress->value,
+            BookingStatus::AwaitingCustomerVerification->value,
+        ];
+
+        $existingBookings = $profile->user?->mistriBookings()
+            ->whereDate('scheduled_date', $dateStr)
+            ->whereIn('status', $activeStatuses)
+            ->get(['scheduled_time', 'estimated_duration_mins']) ?? collect();
+
+        $durationMins = max(30, (int) ($service?->estimated_duration_mins ?? 60));
+
+        $slots = [];
+        foreach ($daySlots as $window) {
+            $cursor = CarbonImmutable::parse("{$dateStr} {$window->start_time}", self::TIMEZONE);
+            $windowEnd = CarbonImmutable::parse("{$dateStr} {$window->end_time}", self::TIMEZONE);
+
+            while ($cursor->addMinutes($durationMins)->lte($windowEnd)) {
+                $slotEnd = $cursor->addMinutes($durationMins);
+                $hhmm = $cursor->format('H:i');
+
+                if ($cursor->gte($minAdvanceAt)) {
+                    $hasOverlap = $existingBookings->contains(function ($bk) use ($dateStr, $cursor, $slotEnd): bool {
+                        $bStart = CarbonImmutable::parse("{$dateStr} {$bk->scheduled_time}", self::TIMEZONE);
+                        $bDuration = max(30, (int) ($bk->estimated_duration_mins ?? 60));
+                        $bEnd = $bStart->addMinutes($bDuration);
+
+                        return $cursor->lt($bEnd) && $slotEnd->gt($bStart);
+                    });
+
+                    if (! $hasOverlap && ! in_array($hhmm, $slots, true)) {
+                        $slots[] = $hhmm;
+                    }
+                }
+
+                $cursor = $cursor->addHours(2);
+            }
+        }
+
+        if ($slots === []) {
+            return [
+                'available' => false,
+                'reason' => 'No available time slots',
+                'slots' => [],
+            ];
+        }
+
+        return [
+            'available' => true,
+            'reason' => null,
+            'slots' => $slots,
+        ];
     }
 
     /**

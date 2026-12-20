@@ -6,6 +6,7 @@ use App\Enums\BookingStatus;
 use App\Enums\PaymentMethod;
 use App\Enums\PaymentStatus;
 use App\Models\Booking;
+use App\Models\BookingCommissionLedger;
 use App\Models\CommissionRule;
 use App\Models\IntegrationSetting;
 use App\Models\MistriEarning;
@@ -288,13 +289,9 @@ class FinanceService
                 ->lockForUpdate()
                 ->firstOrFail();
 
-            if (! in_array($booking->status, [
-                BookingStatus::Confirmed,
-                BookingStatus::InProgress,
-                BookingStatus::Completed,
-            ], true)) {
+            if ($booking->status !== BookingStatus::Completed) {
                 throw ValidationException::withMessages([
-                    'booking_id' => 'Booking must be confirmed, in progress, or completed before confirming Cash on Service.',
+                    'booking_id' => 'Booking must be completed before confirming Cash on Service.',
                 ]);
             }
 
@@ -304,16 +301,7 @@ class FinanceService
                 ]);
             }
 
-            $rule = $this->resolveActiveRuleForBooking($booking);
-            if (! $rule) {
-                throw ValidationException::withMessages([
-                    'commission_rule' => 'No active commission rule is configured for this service or category. Configure a commission rule first.',
-                ]);
-            }
-
             $grossAmount = round((float) $lockedPayment->amount, 2);
-            $commissionAmount = $this->calculateCommissionAmount($grossAmount, $rule);
-            $netAmount = round(max(0, $grossAmount - $commissionAmount), 2);
 
             $lockedPayment->update([
                 'mistri_id' => $booking->mistri_id,
@@ -334,20 +322,6 @@ class FinanceService
                 remarks: $notes ?? 'Cash on Service payment confirmed'
             );
 
-            $earning = MistriEarning::query()->create([
-                'booking_id' => $booking->id,
-                'payment_id' => $lockedPayment->id,
-                'mistri_id' => $booking->mistri_id,
-                'commission_rule_id' => $rule->id,
-                'gross_amount' => $grossAmount,
-                'commission_type_snapshot' => $rule->commission_type,
-                'commission_rate_snapshot' => $rule->commission_value,
-                'commission_amount' => $commissionAmount,
-                'net_amount' => $netAmount,
-                'status' => 'available',
-                'calculated_at' => now(),
-            ]);
-
             $this->activityLogger->log(
                 action: 'payment.confirmed',
                 summary: "Confirmed Cash on Service payment {$lockedPayment->payment_number} for booking {$booking->booking_number}",
@@ -355,14 +329,6 @@ class FinanceService
                 subject: $lockedPayment,
                 oldValues: ['status' => PaymentStatus::Pending->value],
                 newValues: ['status' => PaymentStatus::Paid->value, 'name' => $lockedPayment->payment_number]
-            );
-
-            $this->activityLogger->log(
-                action: 'earning.created',
-                summary: "Recorded Mistri earning for booking {$booking->booking_number} (net {$netAmount})",
-                actor: $actor,
-                subject: $earning,
-                newValues: ['status' => 'available', 'name' => $booking->booking_number]
             );
 
             return $lockedPayment->fresh(['booking', 'transactions', 'earning', 'refunds']);
@@ -464,6 +430,7 @@ class FinanceService
         $value = round((float) ($data['commission_value'] ?? 0), 2);
         $categoryId = ! empty($data['category_id']) ? (int) $data['category_id'] : null;
         $serviceId = ! empty($data['service_id']) ? (int) $data['service_id'] : null;
+        $partnerId = ! empty($data['partner_id']) ? (int) $data['partner_id'] : null;
         $isActive = array_key_exists('is_active', $data) ? (bool) $data['is_active'] : true;
         $effectiveFrom = ! empty($data['effective_from'])
             ? Carbon::parse((string) $data['effective_from'], config('app.timezone', 'Asia/Kolkata'))
@@ -487,11 +454,12 @@ class FinanceService
             ]);
         }
 
-        return DB::transaction(function () use ($type, $value, $categoryId, $serviceId, $isActive, $effectiveFrom, $actor): CommissionRule {
+        return DB::transaction(function () use ($type, $value, $categoryId, $serviceId, $partnerId, $isActive, $effectiveFrom, $actor): CommissionRule {
             if ($isActive) {
                 CommissionRule::query()
                     ->where('category_id', $categoryId)
                     ->where('service_id', $serviceId)
+                    ->where('partner_id', $partnerId)
                     ->where('is_active', true)
                     ->update(['is_active' => false]);
             }
@@ -499,6 +467,7 @@ class FinanceService
             $rule = CommissionRule::query()->create([
                 'category_id' => $categoryId,
                 'service_id' => $serviceId,
+                'partner_id' => $partnerId,
                 'commission_type' => $type,
                 'commission_value' => $value,
                 'is_active' => $isActive,
@@ -514,21 +483,62 @@ class FinanceService
                 newValues: ['is_active' => $isActive, 'status' => $type]
             );
 
-            return $rule->fresh(['category', 'service', 'creator']);
+            return $rule->fresh(['category', 'service', 'partner', 'creator']);
         });
     }
 
     /**
-     * Resolve active commission rule for a booking: service -> category -> global.
+     * Resolve active commission rule for a booking:
+     * partner+service -> partner -> service -> category -> global.
      */
     public function resolveActiveRuleForBooking(Booking $booking): ?CommissionRule
     {
         $now = now();
+        $booking->loadMissing('service:id,category_id');
         $serviceId = $booking->service_id;
         $categoryId = $booking->service?->category_id;
+        $partnerId = $booking->mistri_id;
+
+        if ($partnerId && $serviceId) {
+            $partnerServiceRule = CommissionRule::query()
+                ->where('partner_id', $partnerId)
+                ->where('service_id', $serviceId)
+                ->where('is_active', true)
+                ->where('effective_from', '<=', $now)
+                ->orderByDesc('effective_from')
+                ->orderByDesc('id')
+                ->first();
+
+            if ($partnerServiceRule) {
+                return $partnerServiceRule;
+            }
+        }
+
+        if ($partnerId) {
+            $partnerRule = CommissionRule::query()
+                ->where('partner_id', $partnerId)
+                ->whereNull('service_id')
+                ->where(function ($q) use ($categoryId): void {
+                    $q->whereNull('category_id');
+                    if ($categoryId) {
+                        $q->orWhere('category_id', $categoryId);
+                    }
+                })
+                ->where('is_active', true)
+                ->where('effective_from', '<=', $now)
+                ->orderByRaw('CASE WHEN category_id IS NOT NULL THEN 0 ELSE 1 END')
+                ->orderByDesc('effective_from')
+                ->orderByDesc('id')
+                ->first();
+
+            if ($partnerRule) {
+                return $partnerRule;
+            }
+        }
 
         if ($serviceId) {
             $serviceRule = CommissionRule::query()
+                ->whereNull('partner_id')
                 ->where('service_id', $serviceId)
                 ->where('is_active', true)
                 ->where('effective_from', '<=', $now)
@@ -543,6 +553,7 @@ class FinanceService
 
         if ($categoryId) {
             $categoryRule = CommissionRule::query()
+                ->whereNull('partner_id')
                 ->where('category_id', $categoryId)
                 ->whereNull('service_id')
                 ->where('is_active', true)
@@ -557,6 +568,7 @@ class FinanceService
         }
 
         return CommissionRule::query()
+            ->whereNull('partner_id')
             ->whereNull('category_id')
             ->whereNull('service_id')
             ->where('is_active', true)
@@ -564,6 +576,80 @@ class FinanceService
             ->orderByDesc('effective_from')
             ->orderByDesc('id')
             ->first();
+    }
+
+    /**
+     * Authoritative eligibility check for Partner Pay-on-Service cash collection.
+     *
+     * @return array{eligible: bool, reason: ?string, missing_commission_rule: bool, payment: ?Payment}
+     */
+    public function cashCollectionEligibility(Booking $booking): array
+    {
+        if ($booking->status !== BookingStatus::Completed) {
+            return [
+                'eligible' => false,
+                'reason' => 'Cash can only be collected after the booking is completed.',
+                'missing_commission_rule' => false,
+                'payment' => null,
+            ];
+        }
+
+        if (! $booking->mistri_id) {
+            return [
+                'eligible' => false,
+                'reason' => 'Booking has no assigned Mistri.',
+                'missing_commission_rule' => false,
+                'payment' => null,
+            ];
+        }
+
+        $booking->loadMissing(['payments', 'service']);
+
+        $alreadyPaid = $booking->payments->contains(fn (Payment $p): bool => in_array($p->status, [
+            PaymentStatus::Paid,
+            PaymentStatus::PartiallyRefunded,
+            PaymentStatus::Refunded,
+        ], true));
+
+        if ($alreadyPaid) {
+            return [
+                'eligible' => false,
+                'reason' => 'Payment for this booking has already been recorded.',
+                'missing_commission_rule' => false,
+                'payment' => null,
+            ];
+        }
+
+        $pendingCash = $booking->payments
+            ->where('payment_method', PaymentMethod::CashOnService)
+            ->where('status', PaymentStatus::Pending)
+            ->sortByDesc('id')
+            ->first();
+
+        if (! $pendingCash) {
+            return [
+                'eligible' => false,
+                'reason' => 'No pending Pay on Service payment exists for this booking.',
+                'missing_commission_rule' => false,
+                'payment' => null,
+            ];
+        }
+
+        if ($this->resolveActiveRuleForBooking($booking) === null) {
+            return [
+                'eligible' => false,
+                'reason' => 'Cash collection unavailable: Admin must configure an active commission rule for this service or category.',
+                'missing_commission_rule' => true,
+                'payment' => $pendingCash,
+            ];
+        }
+
+        return [
+            'eligible' => true,
+            'reason' => null,
+            'missing_commission_rule' => false,
+            'payment' => $pendingCash,
+        ];
     }
 
     public function calculateCommissionAmount(float $grossAmount, CommissionRule $rule): float
@@ -576,16 +662,111 @@ class FinanceService
     }
 
     /**
-     * Compute Mistri balance summary from earnings and payouts.
+     * Reverse legacy MistriEarning rows linked to bookings that are not completed.
+     * Preserves historical rows for auditability while excluding them from totals.
+     */
+    public function reverseIncompleteBookingEarnings(?User $actor = null): int
+    {
+        return DB::transaction(function () use ($actor): int {
+            $staleEarnings = MistriEarning::query()
+                ->with('booking:id,booking_number,status')
+                ->where('status', '!=', 'reversed')
+                ->whereHas('booking', fn ($q) => $q->where('status', '!=', BookingStatus::Completed->value))
+                ->lockForUpdate()
+                ->get();
+
+            $count = 0;
+
+            foreach ($staleEarnings as $earning) {
+                $oldStatus = (string) $earning->status;
+                $earning->update(['status' => 'reversed']);
+                $count++;
+
+                $bookingNumber = $earning->booking?->booking_number ?? (string) $earning->booking_id;
+                $bookingStatus = $earning->booking?->status?->value ?? 'unknown';
+
+                $this->activityLogger->log(
+                    action: 'earning.reversed_incomplete_booking',
+                    summary: "Reversed legacy earning #{$earning->id} for incomplete booking {$bookingNumber} ({$bookingStatus})",
+                    actor: $actor,
+                    subject: $earning,
+                    oldValues: ['status' => $oldStatus],
+                    newValues: ['status' => 'reversed', 'booking_status' => $bookingStatus]
+                );
+            }
+
+            return $count;
+        });
+    }
+
+    /**
+     * Compute Mistri balance summary from completed bookings, authoritative commission ledgers,
+     * and non-reversed MistriEarning snapshots using integer-paise precision.
+     * Direct Cash/UPI collections are never withdrawable as platform payouts.
      *
      * @return array<string, float>
      */
-    public function getMistriBalanceSummary(int $mistriId): array
+    public function getMistriBalanceSummary(int $mistriId, ?string $dateFrom = null, ?string $dateTo = null): array
     {
-        $earningsAgg = MistriEarning::query()
+        $completedBookings = Booking::query()
             ->where('mistri_id', $mistriId)
-            ->selectRaw('COALESCE(SUM(gross_amount), 0) as total_gross, COALESCE(SUM(commission_amount), 0) as total_commission, COALESCE(SUM(net_amount), 0) as total_net')
-            ->first();
+            ->where('status', BookingStatus::Completed->value)
+            ->when($dateFrom !== null, fn ($q) => $q->whereDate('completed_at', '>=', $dateFrom))
+            ->when($dateTo !== null, fn ($q) => $q->whereDate('completed_at', '<=', $dateTo))
+            ->with(['commissionLedger'])
+            ->get(['id', 'estimated_total_snapshot', 'completed_at']);
+
+        $bookingIds = $completedBookings->pluck('id')->all();
+
+        $earningsByBooking = empty($bookingIds)
+            ? collect()
+            : MistriEarning::query()
+                ->where('mistri_id', $mistriId)
+                ->whereIn('booking_id', $bookingIds)
+                ->orderByDesc('id')
+                ->get()
+                ->groupBy('booking_id');
+
+        $totalGrossPaise = 0;
+        $totalCommissionPaise = 0;
+        $totalNetPaise = 0;
+        $totalDeductedPaise = 0;
+
+        foreach ($completedBookings as $booking) {
+            $ledger = $booking->commissionLedger;
+            $bookingEarnings = $earningsByBooking->get($booking->id, collect());
+            $activeEarning = $bookingEarnings->first(fn (MistriEarning $e): bool => $e->status !== 'reversed');
+            $hasAnyEarning = $bookingEarnings->isNotEmpty();
+
+            if ($ledger !== null && $ledger->status !== BookingCommissionLedger::STATUS_REVERSED) {
+                $grossPaise = $this->toPaise($ledger->booking_amount ?? $booking->estimated_total_snapshot);
+                $commPaise = $this->toPaise($ledger->commission_amount ?? 0);
+                $netPaise = max(0, $grossPaise - $commPaise);
+                $totalDeductedPaise += $this->toPaise($ledger->wallet_deducted_amount ?? 0);
+            } elseif ($activeEarning !== null) {
+                $grossPaise = $this->toPaise($activeEarning->gross_amount);
+                $commPaise = $this->toPaise($activeEarning->commission_amount);
+                $netPaise = $this->toPaise($activeEarning->net_amount);
+            } elseif ($hasAnyEarning) {
+                // All earning rows for this booking were explicitly reversed and no active ledger exists.
+                continue;
+            } else {
+                $grossPaise = $this->toPaise($booking->estimated_total_snapshot);
+                $commPaise = 0;
+                $netPaise = $grossPaise;
+            }
+
+            $totalGrossPaise += $grossPaise;
+            $totalCommissionPaise += $commPaise;
+            $totalNetPaise += $netPaise;
+        }
+
+        $withdrawableOnlineNet = (float) MistriEarning::query()
+            ->where('mistri_id', $mistriId)
+            ->where('status', '!=', 'reversed')
+            ->whereHas('booking', fn ($q) => $q->where('status', BookingStatus::Completed->value))
+            ->whereHas('payment', fn ($q) => $q->where('payment_method', PaymentMethod::OnlineGateway->value))
+            ->sum('net_amount');
 
         $pendingPayouts = (float) MistriPayout::query()
             ->where('mistri_id', $mistriId)
@@ -597,19 +778,27 @@ class FinanceService
             ->where('status', 'processed')
             ->sum('amount');
 
-        $totalGross = round((float) ($earningsAgg->total_gross ?? 0), 2);
-        $totalCommission = round((float) ($earningsAgg->total_commission ?? 0), 2);
-        $totalNet = round((float) ($earningsAgg->total_net ?? 0), 2);
-        $availableBalance = round(max(0, $totalNet - $pendingPayouts - $paidOut), 2);
+        $availableBalance = round(max(0, $withdrawableOnlineNet - $pendingPayouts - $paidOut), 2);
 
         return [
-            'total_gross' => $totalGross,
-            'total_commission' => $totalCommission,
-            'total_net_earned' => $totalNet,
+            'total_gross' => $this->fromPaise($totalGrossPaise),
+            'total_commission' => $this->fromPaise($totalCommissionPaise),
+            'total_commission_deducted' => $this->fromPaise($totalDeductedPaise),
+            'total_net_earned' => $this->fromPaise($totalNetPaise),
             'pending_payouts' => round($pendingPayouts, 2),
             'paid_out' => round($paidOut, 2),
             'available_balance' => $availableBalance,
         ];
+    }
+
+    private function toPaise(mixed $amount): int
+    {
+        return (int) round(((float) $amount) * 100);
+    }
+
+    private function fromPaise(int $paise): float
+    {
+        return round($paise / 100, 2);
     }
 
     /**
@@ -652,6 +841,12 @@ class FinanceService
             MistriPayout::query()->where('mistri_id', $mistri->id)->lockForUpdate()->get();
 
             $balance = $this->getMistriBalanceSummary($mistri->id);
+            if ($balance['available_balance'] <= 0) {
+                throw ValidationException::withMessages([
+                    'amount' => 'Payout requests are disabled for direct Cash/UPI customer collections.',
+                ]);
+            }
+
             if ($amount > $balance['available_balance']) {
                 throw ValidationException::withMessages([
                     'amount' => "Requested payout ({$amount}) exceeds available balance ({$balance['available_balance']}).",

@@ -110,7 +110,8 @@ class ServiceImageAuditTest extends TestCase
     {
         $this->seed(\Database\Seeders\DemoMistriSeeder::class);
 
-        $this->get('/services')
+        $this->withSession(['website_location' => ['source' => 'manual', 'city' => 'Kolkata', 'city_name' => 'Kolkata', 'label' => 'Kolkata', 'in_coverage' => true]])
+            ->get('/services')
             ->assertOk()
             ->assertSee('Explore All Service')
             ->assertSee('images/website/categories/refrigerator-service.webp', false);

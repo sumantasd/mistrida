@@ -36,8 +36,14 @@
                             <td class="px-4 py-3 font-medium text-[#092D55]">{{ $payout->payout_number }}</td>
                             <td class="px-4 py-3">{{ $payout->mistri?->name ?? '—' }}</td>
                             <td class="px-4 py-3 text-xs">
+                                @php($bank = $payout->mistri?->mistriProfile?->bankAccount)
                                 <div class="uppercase font-semibold">{{ str_replace('_', ' ', $payout->payout_method) }}</div>
                                 <div class="text-slate-500">{{ $payout->payout_account_masked }}</div>
+                                @if ($bank)
+                                    <div class="mt-0.5 text-[11px] {{ $bank->is_verified ? 'text-emerald-700' : 'text-amber-700' }}">
+                                        {{ $bank->bank_name }} ({{ $bank->account_number_masked }}) &bull; {{ $bank->is_verified ? 'Verified Bank' : 'Unverified' }}
+                                    </div>
+                                @endif
                             </td>
                             <td class="px-4 py-3 text-right font-semibold">₹{{ number_format((float) $payout->amount, 2) }}</td>
                             <td class="px-4 py-3 capitalize">{{ $payout->status }}</td>

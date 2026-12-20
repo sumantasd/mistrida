@@ -100,25 +100,18 @@ class Phase28FinanceManagementTest extends TestCase
         $this->assertCount(1, $payment->transactions);
         $this->assertTrue(ActivityLog::query()->where('action', 'payment.created')->exists());
 
-        // Cannot confirm Cash on Service without an active commission rule.
-        try {
-            $finance->confirmCashOnService($payment, $admin);
-            $this->fail('Expected ValidationException when no active commission rule exists.');
-        } catch (ValidationException $e) {
-            $this->assertArrayHasKey('commission_rule', $e->errors());
-        }
-
-        // Configure global 10% and category 20% rule -> category wins.
+        // Configure global 10% and category 20% rule -> category wins when wallet commission settles.
         $finance->saveCommissionRule(['commission_type' => 'percentage', 'commission_value' => 10, 'is_active' => true], $admin);
         $finance->saveCommissionRule(['category_id' => $cat->id, 'commission_type' => 'percentage', 'commission_value' => 20, 'is_active' => true], $admin);
 
+        $booking->update(['status' => BookingStatus::Completed, 'completed_at' => now()]);
         $confirmed = $finance->confirmCashOnService($payment, $admin, 'CASH-001');
         $this->assertSame(PaymentStatus::Paid, $confirmed->status);
-        $this->assertNotNull($confirmed->earning);
-        $this->assertSame('150.00', (string) $confirmed->earning->commission_amount);
-        $this->assertSame('600.00', (string) $confirmed->earning->net_amount);
+        $this->assertNull($confirmed->earning);
         $this->assertTrue(ActivityLog::query()->where('action', 'payment.confirmed')->exists());
-        $this->assertTrue(ActivityLog::query()->where('action', 'earning.created')->exists());
+
+        $ledger = app(\App\Services\Finance\PartnerWalletService::class)->settleBookingCommission($booking, $admin);
+        $this->assertSame('150.00', (string) $ledger->commission_amount);
 
         // Duplicate payment for already paid booking is blocked.
         try {
@@ -128,11 +121,9 @@ class Phase28FinanceManagementTest extends TestCase
             $this->assertArrayHasKey('booking_id', $e->errors());
         }
 
-        // Updating commission rule later does NOT retroactively alter existing MistriEarning.
+        // Updating commission rule later does NOT retroactively alter existing BookingCommissionLedger.
         $finance->saveCommissionRule(['category_id' => $cat->id, 'commission_type' => 'percentage', 'commission_value' => 30, 'is_active' => true], $admin);
-        $earning = MistriEarning::query()->findOrFail($confirmed->earning->id);
-        $this->assertSame('150.00', (string) $earning->commission_amount);
-        $this->assertSame('600.00', (string) $earning->net_amount);
+        $this->assertSame('150.00', (string) $ledger->fresh()->commission_amount);
     }
 
     public function test_mistri_payout_lifecycle_enforces_balance_masks_account_and_logs_audit(): void
@@ -145,9 +136,33 @@ class Phase28FinanceManagementTest extends TestCase
         $booking = $this->makeBooking($customer, $mistri, $service, BookingStatus::Completed, 1000.00);
 
         $finance = app(FinanceService::class);
-        $finance->saveCommissionRule(['commission_type' => 'percentage', 'commission_value' => 15, 'is_active' => true], $admin);
-        $payment = $finance->createPaymentRecord($booking, PaymentMethod::CashOnService, $admin);
-        $finance->confirmCashOnService($payment, $admin); // Net = 850.00
+        $rule = $finance->saveCommissionRule(['commission_type' => 'percentage', 'commission_value' => 15, 'is_active' => true], $admin);
+        $onlinePayment = Payment::create([
+            'payment_number' => 'PAY-ONL-'.uniqid(),
+            'payment_purpose' => 'booking',
+            'booking_id' => $booking->id,
+            'customer_id' => $customer->id,
+            'mistri_id' => $mistri->id,
+            'payment_method' => PaymentMethod::OnlineGateway,
+            'status' => PaymentStatus::Paid,
+            'amount' => 1000.00,
+            'refunded_amount' => 0,
+            'currency' => 'INR',
+            'paid_at' => now(),
+        ]);
+        MistriEarning::create([
+            'booking_id' => $booking->id,
+            'payment_id' => $onlinePayment->id,
+            'mistri_id' => $mistri->id,
+            'commission_rule_id' => $rule->id,
+            'gross_amount' => 1000.00,
+            'commission_type_snapshot' => 'percentage',
+            'commission_rate_snapshot' => 15,
+            'commission_amount' => 150.00,
+            'net_amount' => 850.00, // Net = 850.00
+            'status' => 'available',
+            'calculated_at' => now(),
+        ]);
 
         Sanctum::actingAs($mistri, ['mistri']);
 

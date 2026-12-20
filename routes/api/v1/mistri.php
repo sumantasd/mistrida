@@ -1,6 +1,7 @@
 <?php
 
 use App\Http\Controllers\Api\V1\Mistri\MistriBookingController;
+use App\Http\Controllers\Api\V1\Mistri\MistriDeviceTokenController;
 use App\Http\Controllers\Api\V1\Mistri\MistriFinanceController;
 use App\Http\Controllers\Api\V1\Mistri\MistriReviewController;
 use App\Http\Controllers\Api\V1\Mistri\MistriSelfController;
@@ -39,6 +40,10 @@ Route::prefix('mistri')
         Route::delete('/availability/slots/{slot}', [MistriSelfController::class, 'destroyAvailabilitySlot'])->name('availability.slots.destroy');
         Route::get('/service-areas', [MistriSelfController::class, 'serviceAreas'])->name('service-areas');
         Route::put('/service-areas', [MistriSelfController::class, 'updateServiceAreas'])->name('service-areas.update');
+
+        Route::post('/device-tokens', [MistriDeviceTokenController::class, 'store'])->name('device-tokens.store');
+        Route::post('/device-tokens/refresh', [MistriDeviceTokenController::class, 'refresh'])->name('device-tokens.refresh');
+        Route::delete('/device-tokens', [MistriDeviceTokenController::class, 'destroy'])->name('device-tokens.destroy');
 
         Route::prefix('bookings')->name('bookings.')->group(function () {
             Route::get('/', [MistriBookingController::class, 'index'])->name('index');

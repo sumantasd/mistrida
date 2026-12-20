@@ -55,13 +55,17 @@
                 </div>
             </div>
 
-            @if ($bookTargetService)
+            @if ($bookTargetService && ($locationEligible ?? true))
                 <a
                     href="{{ route('website.services.book', ['service' => $bookTargetService->slug, 'mistriSlug' => $profile->provider_code]) }}"
                     class="shrink-0 inline-flex items-center justify-center rounded-xl bg-[#FF7900] hover:bg-[#e56d00] px-6 py-3.5 text-sm font-bold text-white shadow-md transition"
                 >
                     Book This Mistri
                 </a>
+            @elseif (! ($locationEligible ?? true))
+                <span class="shrink-0 inline-flex items-center justify-center rounded-xl bg-white/10 border border-white/20 px-4 py-2.5 text-xs font-semibold text-amber-200">
+                    Not available in your selected location
+                </span>
             @endif
         </section>
 

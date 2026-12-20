@@ -111,7 +111,8 @@ class HomepageEnhancementsTest extends TestCase
         $this->assertFalse((bool) $services[6]->fresh()->is_featured);
 
         // Homepage displays the 6 featured services and NOT the 7th
-        $html = $this->get('/')->assertOk()->getContent();
+        $html = $this->withSession(['website_location' => ['source' => 'manual', 'city' => 'Kolkata', 'city_name' => 'Kolkata', 'label' => 'Kolkata', 'in_coverage' => true]])
+            ->get('/')->assertOk()->getContent();
         $this->assertStringContainsString('id="featured-services"', $html);
         $featuredSection = substr($html, (int) strpos($html, 'id="featured-services"'));
         $featuredSection = substr($featuredSection, 0, (int) strpos($featuredSection, '</section>'));

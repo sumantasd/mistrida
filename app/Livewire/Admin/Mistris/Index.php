@@ -32,7 +32,28 @@ class Index extends Component
 
     public string $statusTargetValue = '';
 
+    public bool $showDeleteConfirmModal = false;
+
+    public ?int $deleteTargetId = null;
+
+    public string $deleteTargetName = '';
+
+    public string $deleteReason = '';
+
+    /** @var array{bookings: int, earnings: int, payouts: int, payments: int, documents: int, other_refs: int, has_history: bool} */
+    public array $deleteDependencies = [
+        'bookings' => 0,
+        'earnings' => 0,
+        'payouts' => 0,
+        'payments' => 0,
+        'documents' => 0,
+        'other_refs' => 0,
+        'has_history' => false,
+    ];
+
     public ?string $flashSuccess = null;
+
+    public ?string $flashError = null;
 
     public function mount(MistriManagementService $service): void
     {
@@ -81,12 +102,48 @@ class Index extends Component
         $this->closeModals();
     }
 
+    public function confirmDeleteMistri(int $mistriId, MistriManagementService $service): void
+    {
+        $this->flashError = null;
+        $target = $service->findMistriForActor($this->actor(), $mistriId);
+        $this->deleteTargetId = $target->id;
+        $this->deleteTargetName = (string) $target->name;
+        $this->deleteReason = '';
+        $this->deleteDependencies = $service->inspectMistriDependencies($this->actor(), $mistriId);
+        $this->showDeleteConfirmModal = true;
+    }
+
+    public function executeDeleteMistri(MistriManagementService $service): void
+    {
+        if ($this->deleteTargetId === null) {
+            return;
+        }
+
+        $this->validate([
+            'deleteReason' => ['required', 'string', 'min:3', 'max:300'],
+        ]);
+
+        try {
+            $mode = $service->safeDeleteOrArchiveMistri($this->actor(), $this->deleteTargetId, $this->deleteReason);
+            $this->flashSuccess = $mode === 'archived'
+                ? "Mistri [{$this->deleteTargetName}] archived safely while preserving booking and financial history."
+                : "Demo/clean Mistri [{$this->deleteTargetName}] permanently deleted.";
+            $this->closeModals();
+        } catch (\Illuminate\Validation\ValidationException $e) {
+            $this->flashError = collect($e->errors())->flatten()->first() ?? $e->getMessage();
+        }
+    }
+
     public function closeModals(): void
     {
         $this->showStatusConfirmModal = false;
         $this->statusTargetId = null;
         $this->statusTargetName = '';
         $this->statusTargetValue = '';
+        $this->showDeleteConfirmModal = false;
+        $this->deleteTargetId = null;
+        $this->deleteTargetName = '';
+        $this->deleteReason = '';
     }
 
     public function render(MistriManagementService $service): View

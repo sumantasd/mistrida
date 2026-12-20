@@ -138,10 +138,47 @@ class RazorpayGateway implements PaymentGatewayInterface
 
         $data = $response->json() ?? [];
         $status = strtolower((string) ($data['status'] ?? 'created'));
+        $gatewayPaymentId = null;
+
+        if ($status === 'paid') {
+            $expectedPaise = (int) round((float) $payment->amount * 100);
+            if (isset($data['amount']) && (int) $data['amount'] !== $expectedPaise) {
+                throw new RuntimeException('Razorpay order amount mismatch.');
+            }
+            if (isset($data['currency']) && strtoupper((string) $data['currency']) !== strtoupper((string) $payment->currency)) {
+                throw new RuntimeException('Razorpay order currency mismatch.');
+            }
+
+            try {
+                $paymentsResp = Http::timeout(10)
+                    ->withBasicAuth((string) $credentials['key_id'], (string) $credentials['key_secret'])
+                    ->get(self::BASE_URL."/orders/{$orderId}/payments");
+
+                if ($paymentsResp->successful()) {
+                    $items = $paymentsResp->json('items') ?? [];
+                    $captured = collect($items)->first(fn ($item) => in_array(strtolower((string) ($item['status'] ?? '')), ['captured', 'paid'], true)
+                        && (! isset($item['order_id']) || $item['order_id'] === $orderId));
+
+                    if (is_array($captured)) {
+                        if (isset($captured['amount']) && (int) $captured['amount'] !== $expectedPaise) {
+                            throw new RuntimeException('Razorpay payment amount mismatch.');
+                        }
+                        if (isset($captured['currency']) && strtoupper((string) $captured['currency']) !== strtoupper((string) $payment->currency)) {
+                            throw new RuntimeException('Razorpay payment currency mismatch.');
+                        }
+                        $gatewayPaymentId = is_string($captured['id'] ?? null) ? $captured['id'] : null;
+                    }
+                }
+            } catch (RuntimeException $e) {
+                throw $e;
+            } catch (\Throwable) {
+                // Allow order-level paid verification when /payments lookup is unavailable in mocked environments.
+            }
+        }
 
         return [
             'status' => $this->normalizeStatus($status),
-            'gateway_payment_id' => null,
+            'gateway_payment_id' => $gatewayPaymentId,
             'gateway_status' => $status,
         ];
     }
@@ -193,6 +230,15 @@ class RazorpayGateway implements PaymentGatewayInterface
         $paymentId = (string) ($payload['razorpay_payment_id'] ?? '');
         $signature = (string) ($payload['razorpay_signature'] ?? '');
         $keySecret = (string) ($credentials['key_secret'] ?? '');
+
+        if ($payment->gateway_order_id && $orderId !== (string) $payment->gateway_order_id) {
+            return [
+                'verified' => false,
+                'status' => $payment->status,
+                'gateway_payment_id' => null,
+                'gateway_status' => 'order_mismatch',
+            ];
+        }
 
         if ($orderId === '' || $paymentId === '' || $signature === '' || $keySecret === '') {
             return [

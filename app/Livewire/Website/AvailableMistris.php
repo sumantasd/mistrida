@@ -6,7 +6,9 @@ use App\Models\City;
 use App\Models\Service;
 use App\Models\ServiceFaq;
 use App\Services\Booking\AvailableMistriService;
+use App\Services\Location\CustomerLocationContext;
 use Illuminate\Contracts\View\View;
+use Illuminate\Pagination\LengthAwarePaginator;
 use Livewire\Attributes\Url;
 use Livewire\Component;
 use Livewire\WithPagination;
@@ -63,18 +65,37 @@ class AvailableMistris extends Component
         $this->resetPage();
     }
 
-    public function render(AvailableMistriService $availableMistris): View
+    public function render(AvailableMistriService $availableMistris, CustomerLocationContext $location): View
     {
-        $cityFilter = trim($this->city) !== '' ? trim($this->city) : null;
+        $explicitCity = trim($this->city) !== '' ? trim($this->city) : null;
+        $locationContext = $explicitCity !== null
+            ? $location->resolveFromRequest(request(), ['city' => $explicitCity])
+            : $location->resolveFromRequest(request());
 
-        $mistris = $availableMistris->paginateForService($this->service, [
-            'city' => $cityFilter,
-            'min_rating' => $this->minRating !== '' ? (float) $this->minRating : null,
-            'min_experience' => $this->minExperience !== '' ? (int) $this->minExperience : null,
-            'sort' => $this->sort,
-        ], 9);
+        $inCoverage = (bool) ($locationContext['in_coverage'] ?? false);
 
-        $startingAtPrice = $availableMistris->startingAtPriceForService($this->service, $cityFilter);
+        if ($inCoverage) {
+            $mistris = $availableMistris->paginateForService($this->service, [
+                'city' => $locationContext['city_name'],
+                'city_id' => $locationContext['city_id'],
+                'service_area_id' => $locationContext['service_area_id'],
+                'enforce_location' => true,
+                'min_rating' => $this->minRating !== '' ? (float) $this->minRating : null,
+                'min_experience' => $this->minExperience !== '' ? (int) $this->minExperience : null,
+                'sort' => $this->sort,
+            ], 9);
+
+            $startingAtPrice = $availableMistris->startingAtPriceForService(
+                $this->service,
+                cityFilter: $locationContext['city_name'],
+                serviceAreaId: $locationContext['service_area_id'],
+                cityId: $locationContext['city_id'],
+                enforceLocation: true,
+            );
+        } else {
+            $mistris = new LengthAwarePaginator([], 0, 9);
+            $startingAtPrice = null;
+        }
 
         $categoryServices = Service::query()
             ->where('category_id', $this->service->category_id)
@@ -102,6 +123,7 @@ class AvailableMistris extends Component
         return view('livewire.website.available-mistris', [
             'mistris' => $mistris,
             'startingAtPrice' => $startingAtPrice,
+            'locationContext' => $locationContext,
             'categoryServices' => $categoryServices,
             'faqs' => $faqs,
             'cities' => City::query()->where('is_active', true)->orderBy('name')->get(['id', 'name']),
