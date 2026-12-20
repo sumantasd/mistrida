@@ -8,6 +8,9 @@ use App\Enums\PaymentStatus;
 use App\Models\Booking;
 use App\Models\CustomerSubscription;
 use App\Models\MistriEarning;
+use App\Models\PartnerSubscription;
+use App\Models\NotificationDeliveryLog;
+use App\Models\PartnerWalletRecharge;
 use App\Models\Payment;
 use App\Models\PaymentTransaction;
 use App\Models\PaymentWebhookLog;
@@ -44,6 +47,12 @@ class OnlinePaymentService
         if (in_array($booking->status, [BookingStatus::Cancelled, BookingStatus::Rejected, BookingStatus::Expired], true)) {
             throw ValidationException::withMessages([
                 'booking_id' => 'Cannot initiate payment for a cancelled, rejected, or expired booking.',
+            ]);
+        }
+
+        if (! $this->gatewayConfigService->isCustomerBookingOnlineEnabled()) {
+            throw ValidationException::withMessages([
+                'payment_method' => 'Customer online booking payments are currently disabled. Please use Cash / UPI on Service.',
             ]);
         }
 
@@ -176,6 +185,12 @@ class OnlinePaymentService
             ]);
         }
 
+        if (! $this->gatewayConfigService->isSubscriptionOnlineEnabled()) {
+            throw ValidationException::withMessages([
+                'payment_method' => 'Online subscription payments are currently disabled by Admin.',
+            ]);
+        }
+
         $activeGateway = $this->gatewayConfigService->resolveActiveGateway();
 
         return DB::transaction(function () use ($subscription, $customer, $context, $activeGateway): array {
@@ -259,6 +274,397 @@ class OnlinePaymentService
                 'checkout' => $order['client_payload'],
             ];
         });
+    }
+
+    /**
+     * Initiate an online payment for a partner subscription using the active gateway.
+     *
+     * @param  array<string, mixed>  $context
+     * @return array{payment: Payment, checkout: array<string, mixed>}
+     */
+    public function initiatePartnerSubscriptionPayment(PartnerSubscription $subscription, User $partner, array $context = []): array
+    {
+        if ((int) $subscription->partner_id !== (int) $partner->id) {
+            throw ValidationException::withMessages([
+                'subscription_id' => 'You are not authorized to pay for this partner subscription.',
+            ]);
+        }
+
+        if ($subscription->status !== 'pending') {
+            throw ValidationException::withMessages([
+                'subscription_id' => 'Only pending partner subscriptions can be paid online.',
+            ]);
+        }
+
+        if (! $this->gatewayConfigService->isSubscriptionOnlineEnabled()) {
+            throw ValidationException::withMessages([
+                'payment_method' => 'Online subscription payments are currently disabled by Admin.',
+            ]);
+        }
+
+        $activeGateway = $this->gatewayConfigService->resolveActiveGateway();
+
+        return DB::transaction(function () use ($subscription, $partner, $context, $activeGateway): array {
+            $lockedSub = PartnerSubscription::query()->whereKey($subscription->id)->lockForUpdate()->firstOrFail();
+
+            $alreadyPaid = Payment::query()
+                ->where('partner_subscription_id', $lockedSub->id)
+                ->whereIn('status', [
+                    PaymentStatus::Paid->value,
+                    PaymentStatus::PartiallyRefunded->value,
+                    PaymentStatus::Refunded->value,
+                ])
+                ->exists();
+
+            if ($alreadyPaid) {
+                throw ValidationException::withMessages([
+                    'subscription_id' => 'A successful payment already exists for this partner subscription.',
+                ]);
+            }
+
+            $resolved = $activeGateway;
+            $amount = round((float) $lockedSub->price_snapshot, 2);
+
+            if ($amount <= 0) {
+                throw ValidationException::withMessages([
+                    'amount' => 'Subscription amount must be greater than zero.',
+                ]);
+            }
+
+            $settings = $this->financeService->getFinanceSettings();
+            $payment = Payment::query()->create([
+                'payment_number' => $this->generateUniqueNumber('PSUBPAY', Payment::class, 'payment_number'),
+                'payment_purpose' => 'subscription',
+                'booking_id' => null,
+                'customer_subscription_id' => null,
+                'partner_subscription_id' => $lockedSub->id,
+                'customer_id' => $lockedSub->partner_id,
+                'mistri_id' => $lockedSub->partner_id,
+                'payment_method' => PaymentMethod::OnlineGateway,
+                'status' => PaymentStatus::Initiated,
+                'amount' => $amount,
+                'refunded_amount' => 0,
+                'currency' => $settings['currency'],
+                'gateway_key' => $resolved['provider_key'],
+                'gateway_environment' => $resolved['environment'],
+            ]);
+
+            $order = $resolved['adapter']->createOrder(
+                $payment,
+                $resolved['credentials'],
+                $resolved['environment'],
+                $context
+            );
+
+            $payment->update([
+                'status' => PaymentStatus::Initiated,
+                'gateway_order_id' => $order['gateway_order_id'],
+                'gateway_session_id' => $order['gateway_session_id'],
+                'gateway_status' => $order['gateway_status'],
+                'checkout_url' => $order['checkout_url'],
+            ]);
+
+            $this->recordTransaction(
+                payment: $payment,
+                actor: $partner,
+                type: 'initiation',
+                status: PaymentStatus::Initiated->value,
+                amount: (float) $payment->amount,
+                reference: $order['gateway_order_id'],
+                remarks: "Partner subscription payment initiated via {$resolved['adapter']->label()} ({$resolved['environment']})"
+            );
+
+            $this->activityLogger->log(
+                action: 'partner_subscription_payment.initiated',
+                summary: "Initiated {$resolved['adapter']->label()} partner subscription payment {$payment->payment_number}",
+                actor: $partner,
+                subject: $payment,
+                newValues: ['provider_code' => $resolved['provider_key'], 'status' => PaymentStatus::Initiated->value]
+            );
+
+            return [
+                'payment' => $payment->fresh(['partnerSubscription', 'transactions']),
+                'checkout' => $order['client_payload'],
+            ];
+        });
+    }
+
+    /**
+     * Initiate an online wallet recharge for an authenticated Partner using the active gateway.
+     *
+     * @param  array<string, mixed>  $context
+     * @return array{recharge: PartnerWalletRecharge, payment: Payment, checkout: array<string, mixed>}
+     */
+    public function initiateWalletRecharge(User $partner, float $amount, array $context = []): array
+    {
+        if (! $partner->hasRole('mistri')) {
+            throw ValidationException::withMessages([
+                'partner_id' => 'Only Partner accounts can initiate wallet recharges.',
+            ]);
+        }
+
+        $roundedAmount = round($amount, 2);
+        if ($roundedAmount < 100 || $roundedAmount > 50000) {
+            throw ValidationException::withMessages([
+                'amount' => 'Recharge amount must be between ₹100.00 and ₹50,000.00.',
+            ]);
+        }
+
+        $activeGateway = $this->gatewayConfigService->resolveActiveGateway();
+        $walletService = app(PartnerWalletService::class);
+        $account = $walletService->getOrCreateWalletAccount($partner->id);
+
+        return DB::transaction(function () use ($partner, $account, $roundedAmount, $context, $activeGateway): array {
+            $settings = $this->financeService->getFinanceSettings();
+            $idempotencyKey = 'PWR-'.strtoupper(Str::random(16));
+
+            $recharge = PartnerWalletRecharge::query()->create([
+                'wallet_account_id' => $account->id,
+                'partner_id' => $partner->id,
+                'amount' => number_format($roundedAmount, 2, '.', ''),
+                'gateway' => $activeGateway['provider_key'],
+                'idempotency_key' => $idempotencyKey,
+                'status' => PartnerWalletRecharge::STATUS_PENDING,
+                'metadata' => ['environment' => $activeGateway['environment']],
+            ]);
+
+            $payment = Payment::query()->create([
+                'payment_number' => $this->generateUniqueNumber('PAY', Payment::class, 'payment_number'),
+                'payment_purpose' => 'wallet_recharge',
+                'booking_id' => null,
+                'customer_subscription_id' => null,
+                'partner_wallet_recharge_id' => $recharge->id,
+                'customer_id' => $partner->id,
+                'mistri_id' => $partner->id,
+                'payment_method' => PaymentMethod::OnlineGateway,
+                'status' => PaymentStatus::Initiated,
+                'amount' => $roundedAmount,
+                'refunded_amount' => 0,
+                'currency' => $settings['currency'],
+                'gateway_key' => $activeGateway['provider_key'],
+                'gateway_environment' => $activeGateway['environment'],
+            ]);
+
+            $order = $activeGateway['adapter']->createOrder(
+                $payment,
+                $activeGateway['credentials'],
+                $activeGateway['environment'],
+                $context
+            );
+
+            $payment->update([
+                'status' => PaymentStatus::Initiated,
+                'gateway_order_id' => $order['gateway_order_id'],
+                'gateway_session_id' => $order['gateway_session_id'],
+                'gateway_status' => $order['gateway_status'],
+                'checkout_url' => $order['checkout_url'],
+            ]);
+
+            $recharge->update([
+                'gateway_order_id' => $order['gateway_order_id'],
+            ]);
+
+            $this->recordTransaction(
+                payment: $payment,
+                actor: $partner,
+                type: 'initiation',
+                status: PaymentStatus::Initiated->value,
+                amount: (float) $payment->amount,
+                reference: $order['gateway_order_id'],
+                remarks: "Partner wallet recharge initiated via {$activeGateway['adapter']->label()} ({$activeGateway['environment']})"
+            );
+
+            $this->notifyPartnerWallet(
+                $partner->id,
+                'Wallet Recharge Initiated',
+                "Wallet recharge of ₹{$recharge->amount} initiated via {$activeGateway['adapter']->label()}.",
+                "recharge.{$recharge->id}.initiated"
+            );
+
+            $this->activityLogger->log(
+                action: 'wallet_recharge.initiated',
+                summary: "Initiated {$activeGateway['adapter']->label()} wallet recharge #{$recharge->id} for {$recharge->amount}",
+                actor: $partner,
+                subject: $recharge,
+                newValues: ['provider_code' => $activeGateway['provider_key'], 'status' => PartnerWalletRecharge::STATUS_PENDING]
+            );
+
+            return [
+                'recharge' => $recharge->fresh(['payment']),
+                'payment' => $payment->fresh(['transactions']),
+                'checkout' => $order['client_payload'],
+            ];
+        });
+    }
+
+    /**
+     * Verify a Partner's wallet recharge callback server-side.
+     *
+     * @param  array<string, mixed>  $payload
+     */
+    public function verifyWalletRechargeCallback(PartnerWalletRecharge $recharge, User $partner, array $payload): PartnerWalletRecharge
+    {
+        if ((int) $recharge->partner_id !== (int) $partner->id) {
+            throw ValidationException::withMessages([
+                'recharge_id' => 'You are not authorized to verify this wallet recharge.',
+            ]);
+        }
+
+        $payment = $recharge->payment()->firstOrFail();
+        $this->verifyClientCallback($payment, $partner, $payload);
+
+        $fresh = $recharge->fresh(['payment']);
+        if (! empty($fresh->metadata['reconciliation_required'])) {
+            throw ValidationException::withMessages([
+                'amount' => 'Payment amount mismatch detected. Recharge flagged for Admin reconciliation.',
+            ]);
+        }
+
+        return $fresh;
+    }
+
+    /**
+     * Verify a Customer subscription callback server-side (signature + gateway status API).
+     *
+     * @param  array<string, mixed>  $payload
+     */
+    public function verifyCustomerSubscriptionCallback(CustomerSubscription $subscription, User $customer, array $payload): CustomerSubscription
+    {
+        if ((int) $subscription->customer_id !== (int) $customer->id) {
+            throw ValidationException::withMessages([
+                'subscription_id' => 'You are not authorized to verify this subscription payment.',
+            ]);
+        }
+
+        $payment = Payment::query()
+            ->where('customer_subscription_id', $subscription->id)
+            ->where('payment_purpose', 'subscription')
+            ->latest('id')
+            ->firstOrFail();
+
+        $verifiedPayment = $this->verifySubscriptionPaymentCallback($payment, $customer, $payload);
+
+        if ($verifiedPayment->status === PaymentStatus::Paid) {
+            return app(SubscriptionService::class)->activateFromPayment($verifiedPayment, $customer);
+        }
+
+        return $subscription->fresh('plan');
+    }
+
+    /**
+     * Verify a Partner subscription callback server-side (signature + gateway status API).
+     *
+     * @param  array<string, mixed>  $payload
+     */
+    public function verifyPartnerSubscriptionCallback(PartnerSubscription $subscription, User $partner, array $payload): PartnerSubscription
+    {
+        if ((int) $subscription->partner_id !== (int) $partner->id) {
+            throw ValidationException::withMessages([
+                'subscription_id' => 'You are not authorized to verify this partner subscription payment.',
+            ]);
+        }
+
+        $payment = Payment::query()
+            ->where('partner_subscription_id', $subscription->id)
+            ->where('payment_purpose', 'subscription')
+            ->latest('id')
+            ->firstOrFail();
+
+        $verifiedPayment = $this->verifySubscriptionPaymentCallback($payment, $partner, $payload);
+
+        if ($verifiedPayment->status === PaymentStatus::Paid) {
+            return app(SubscriptionService::class)->activatePartnerFromPayment($verifiedPayment, $partner);
+        }
+
+        return $subscription->fresh('plan');
+    }
+
+    /**
+     * Mark a pending subscription payment as failed or cancelled when checkout fails/aborts.
+     */
+    public function markSubscriptionPaymentFailed(Payment $payment, User $actor, string $reason, bool $cancelled = false): Payment
+    {
+        if ((int) $payment->customer_id !== (int) $actor->id || $payment->payment_purpose !== 'subscription') {
+            throw ValidationException::withMessages([
+                'payment_id' => 'Unauthorized subscription payment access.',
+            ]);
+        }
+
+        return $this->applyNormalizedGatewayStatus(
+            payment: $payment,
+            targetStatus: $cancelled ? PaymentStatus::Cancelled : PaymentStatus::Failed,
+            gatewayPaymentId: $payment->gateway_payment_id,
+            gatewayStatus: $cancelled ? 'cancelled' : $reason,
+            actor: $actor,
+            source: 'checkout_client'
+        );
+    }
+
+    /**
+     * @param  array<string, mixed>  $payload
+     */
+    protected function verifySubscriptionPaymentCallback(Payment $payment, User $actor, array $payload): Payment
+    {
+        if ((int) $payment->customer_id !== (int) $actor->id || $payment->payment_purpose !== 'subscription') {
+            throw ValidationException::withMessages([
+                'payment_id' => 'Unauthorized payment access.',
+            ]);
+        }
+
+        if (in_array($payment->status, [
+            PaymentStatus::Paid,
+            PaymentStatus::PartiallyRefunded,
+            PaymentStatus::Refunded,
+        ], true)) {
+            return $payment;
+        }
+
+        $resolved = $this->gatewayConfigService->resolveProviderForPayment($payment);
+
+        $verification = $resolved['adapter']->verifyCallback(
+            $payment,
+            $payload,
+            $resolved['credentials'],
+            $resolved['environment']
+        );
+
+        if (! $verification['verified']) {
+            throw ValidationException::withMessages([
+                'signature' => 'Payment signature verification failed.',
+            ]);
+        }
+
+        try {
+            $gatewayStatus = $resolved['adapter']->fetchPaymentStatus(
+                $payment,
+                $resolved['credentials'],
+                $resolved['environment']
+            );
+        } catch (\RuntimeException $e) {
+            throw ValidationException::withMessages([
+                'payment' => $e->getMessage(),
+            ]);
+        }
+
+        $resolvedPaymentId = $gatewayStatus['gateway_payment_id'] ?: $verification['gateway_payment_id'];
+        if (
+            $verification['gateway_payment_id']
+            && $gatewayStatus['gateway_payment_id']
+            && $verification['gateway_payment_id'] !== $gatewayStatus['gateway_payment_id']
+        ) {
+            throw ValidationException::withMessages([
+                'payment_id' => 'Gateway payment ID mismatch detected during verification.',
+            ]);
+        }
+
+        return $this->applyNormalizedGatewayStatus(
+            payment: $payment,
+            targetStatus: $gatewayStatus['status'],
+            gatewayPaymentId: $resolvedPaymentId,
+            gatewayStatus: $gatewayStatus['gateway_status'],
+            actor: $actor,
+            source: 'callback_verified'
+        );
     }
 
     /**
@@ -466,12 +872,22 @@ class OnlinePaymentService
         return DB::transaction(function () use ($payment, $targetStatus, $gatewayPaymentId, $gatewayStatus, $actor, $source): Payment {
             $locked = Payment::query()->whereKey($payment->id)->lockForUpdate()->firstOrFail();
 
-            // Never downgrade a settled or refunded payment.
+            // Never downgrade a settled or refunded payment, but still reconcile pending wallet recharges.
             if (in_array($locked->status, [
                 PaymentStatus::Paid,
                 PaymentStatus::PartiallyRefunded,
                 PaymentStatus::Refunded,
             ], true)) {
+                if ($locked->payment_purpose === 'wallet_recharge' && $locked->partner_wallet_recharge_id !== null) {
+                    $this->reconcileWalletRechargePayment(
+                        $locked,
+                        PaymentStatus::Paid,
+                        $gatewayPaymentId ?: $locked->gateway_payment_id,
+                        $actor,
+                        $source
+                    );
+                }
+
                 return $locked->fresh(['booking', 'transactions', 'earning', 'refunds']);
             }
 
@@ -485,9 +901,16 @@ class OnlinePaymentService
             }
 
             if ($targetStatus === PaymentStatus::Paid) {
-                $duplicatePaid = Payment::query()
+                $hasTargetScope = $locked->booking_id !== null
+                    || $locked->customer_subscription_id !== null
+                    || $locked->partner_subscription_id !== null
+                    || $locked->partner_wallet_recharge_id !== null;
+
+                $duplicatePaid = $hasTargetScope && Payment::query()
                     ->when($locked->booking_id !== null, fn ($q) => $q->where('booking_id', $locked->booking_id))
                     ->when($locked->customer_subscription_id !== null, fn ($q) => $q->where('customer_subscription_id', $locked->customer_subscription_id))
+                    ->when($locked->partner_subscription_id !== null, fn ($q) => $q->where('partner_subscription_id', $locked->partner_subscription_id))
+                    ->when($locked->partner_wallet_recharge_id !== null, fn ($q) => $q->where('partner_wallet_recharge_id', $locked->partner_wallet_recharge_id))
                     ->whereKeyNot($locked->id)
                     ->whereIn('status', [
                         PaymentStatus::Paid->value,
@@ -526,9 +949,17 @@ class OnlinePaymentService
                 } elseif (in_array($targetStatus, [PaymentStatus::Failed, PaymentStatus::Cancelled], true)) {
                     app(SubscriptionService::class)->markPaymentFailed($locked, $actor, "Gateway {$source}: {$gatewayStatus}");
                 }
+            } elseif ($locked->payment_purpose === 'subscription' && $locked->partner_subscription_id !== null) {
+                if ($targetStatus === PaymentStatus::Paid) {
+                    app(SubscriptionService::class)->activatePartnerFromPayment($locked, $actor);
+                } elseif (in_array($targetStatus, [PaymentStatus::Failed, PaymentStatus::Cancelled], true)) {
+                    app(SubscriptionService::class)->markPartnerPaymentFailed($locked, $actor, "Gateway {$source}: {$gatewayStatus}");
+                }
+            } elseif ($locked->payment_purpose === 'wallet_recharge' && $locked->partner_wallet_recharge_id !== null) {
+                $this->reconcileWalletRechargePayment($locked, $targetStatus, $gatewayPaymentId, $actor, $source);
             } elseif ($targetStatus === PaymentStatus::Paid && $locked->mistri_id && ! $locked->earning()->exists()) {
                 $booking = Booking::query()->with('service')->find($locked->booking_id);
-                if ($booking) {
+                if ($booking && $booking->status === BookingStatus::Completed) {
                     $rule = $this->financeService->resolveActiveRuleForBooking($booking);
                     if ($rule) {
                         $gross = round((float) $locked->amount, 2);
@@ -585,5 +1016,105 @@ class OnlinePaymentService
         } while ($modelClass::query()->where($column, $candidate)->exists());
 
         return $candidate;
+    }
+
+    protected function reconcileWalletRechargePayment(
+        Payment $payment,
+        PaymentStatus $targetStatus,
+        ?string $gatewayPaymentId,
+        ?User $actor,
+        string $source
+    ): void {
+        $recharge = PartnerWalletRecharge::query()
+            ->whereKey($payment->partner_wallet_recharge_id)
+            ->lockForUpdate()
+            ->first();
+
+        if ($recharge === null) {
+            return;
+        }
+
+        if ($recharge->status === PartnerWalletRecharge::STATUS_PAID) {
+            return;
+        }
+
+        $paymentPaise = (int) round((float) $payment->amount * 100);
+        $rechargePaise = (int) round((float) $recharge->amount * 100);
+
+        if ($paymentPaise !== $rechargePaise) {
+            $meta = is_array($recharge->metadata) ? $recharge->metadata : [];
+            $meta['reconciliation_required'] = true;
+            $meta['amount_mismatch'] = ['payment' => (string) $payment->amount, 'recharge' => (string) $recharge->amount];
+            $recharge->update(['metadata' => $meta]);
+
+            $this->activityLogger->log(
+                action: 'wallet_recharge.amount_mismatch',
+                summary: "Amount mismatch on wallet recharge #{$recharge->id} ({$source})",
+                actor: $actor,
+                subject: $recharge,
+            );
+
+            return;
+        }
+
+        if ($targetStatus === PaymentStatus::Paid) {
+            $recharge->update([
+                'status' => PartnerWalletRecharge::STATUS_PAID,
+                'gateway_payment_id' => $gatewayPaymentId ?: $recharge->gateway_payment_id,
+                'verified_at' => now(),
+            ]);
+
+            $applied = app(PartnerWalletService::class)->applyVerifiedRecharge($recharge, $actor);
+            $meta = is_array($applied->metadata) ? $applied->metadata : [];
+
+            $this->notifyPartnerWallet(
+                (int) $recharge->partner_id,
+                'Wallet Recharge Successful',
+                "Your wallet recharge of ₹{$recharge->amount} has been verified.",
+                "recharge.{$recharge->id}.paid"
+            );
+
+            if ((float) ($meta['outstanding_settled'] ?? 0) > 0) {
+                $this->notifyPartnerWallet(
+                    (int) $recharge->partner_id,
+                    'Outstanding Commission Settled',
+                    "₹{$meta['outstanding_settled']} was settled toward outstanding platform commission and ₹{$meta['wallet_credited']} credited to your wallet.",
+                    "recharge.{$recharge->id}.outstanding_settled"
+                );
+            }
+        } elseif (in_array($targetStatus, [PaymentStatus::Failed, PaymentStatus::Cancelled], true)) {
+            $recharge->update([
+                'status' => $targetStatus === PaymentStatus::Cancelled
+                    ? PartnerWalletRecharge::STATUS_CANCELLED
+                    : PartnerWalletRecharge::STATUS_FAILED,
+            ]);
+
+            $this->notifyPartnerWallet(
+                (int) $recharge->partner_id,
+                'Wallet Recharge Failed',
+                "Your wallet recharge of ₹{$recharge->amount} was not completed ({$targetStatus->value}).",
+                "recharge.{$recharge->id}.failed"
+            );
+        }
+    }
+
+    protected function notifyPartnerWallet(int $partnerId, string $title, string $message, string $idempotencyKey): void
+    {
+        if (NotificationDeliveryLog::query()->where('idempotency_key', $idempotencyKey)->exists()) {
+            return;
+        }
+
+        NotificationDeliveryLog::query()->create([
+            'recipient_id' => $partnerId,
+            'recipient_type' => 'mistri',
+            'channel' => 'in_app',
+            'notification_type' => 'partner_wallet',
+            'title' => $title,
+            'message' => $message,
+            'status' => 'delivered',
+            'idempotency_key' => $idempotencyKey,
+            'sent_at' => now(),
+            'delivered_at' => now(),
+        ]);
     }
 }
