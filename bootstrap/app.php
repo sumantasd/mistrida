@@ -1,6 +1,7 @@
 <?php
 
 use App\Http\Middleware\EnsureActiveAdminUser;
+use App\Http\Middleware\EnsureWebViewSanctumSessionValid;
 use App\Http\Middleware\SecurityHeadersMiddleware;
 use Illuminate\Foundation\Application;
 use Illuminate\Foundation\Configuration\Exceptions;
@@ -21,6 +22,9 @@ return Application::configure(basePath: dirname(__DIR__))
     )
     ->withMiddleware(function (Middleware $middleware) {
         $middleware->append(SecurityHeadersMiddleware::class);
+        $middleware->web(append: [
+            EnsureWebViewSanctumSessionValid::class,
+        ]);
         $middleware->alias([
             'abilities' => CheckAbilities::class,
             'ability' => CheckForAnyAbility::class,

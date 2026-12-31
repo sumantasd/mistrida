@@ -803,6 +803,72 @@ class BookingService
             'sent_at' => now(),
             'delivered_at' => now(),
         ]);
+
+        DB::afterCommit(function () use ($booking, $title, $message): void {
+            try {
+                $fcmService = app(\App\Services\Notifications\FirebaseFcmService::class);
+                $fcmSetting = $fcmService->getSetting();
+                if (! $fcmSetting || ! $fcmSetting->is_enabled || ! $fcmService->isConfigured()) {
+                    return;
+                }
+
+                $devices = \App\Models\UserDevice::query()
+                    ->where('user_id', $booking->customer_id)
+                    ->where('is_active', true)
+                    ->whereNotNull('fcm_token')
+                    ->where('fcm_token', '!=', '')
+                    ->get();
+
+                if ($devices->isEmpty()) {
+                    return;
+                }
+
+                $logIds = [];
+                foreach ($devices as $device) {
+                    $fcmKey = "customer_booking.{$booking->id}.{$booking->status->value}.fcm.{$device->id}";
+                    if (NotificationDeliveryLog::query()->where('idempotency_key', $fcmKey)->exists()) {
+                        continue;
+                    }
+
+                    $log = NotificationDeliveryLog::create([
+                        'recipient_id' => $booking->customer_id,
+                        'recipient_type' => 'customer',
+                        'sender_id' => $booking->mistri_id,
+                        'user_device_id' => $device->id,
+                        'channel' => 'fcm',
+                        'notification_type' => 'booking_status',
+                        'title' => $title,
+                        'message' => $message,
+                        'status' => 'queued',
+                        'idempotency_key' => $fcmKey,
+                        'meta' => [
+                            'booking_id' => (string) $booking->id,
+                            'booking_number' => (string) $booking->booking_number,
+                            'deep_link' => route('customer.bookings.show', $booking),
+                        ],
+                    ]);
+
+                    $logIds[] = $log->id;
+                }
+
+                if ($logIds !== []) {
+                    \App\Jobs\SendCustomerBookingFcmJob::dispatch(
+                        deliveryLogIds: $logIds,
+                        title: $title,
+                        body: $message,
+                        payloadData: [
+                            'type' => 'booking_status',
+                            'booking_id' => (string) $booking->id,
+                            'booking_number' => (string) $booking->booking_number,
+                            'status' => $booking->status->value,
+                            'deep_link' => route('customer.bookings.show', $booking),
+                        ],
+                    );
+                }
+            } catch (\Throwable) {
+                // Never fail booking transitions on push notification dispatch errors.
+            }
+        });
     }
 
     public function startJobWithOtp(User $actor, int $bookingId, string $otp): Booking

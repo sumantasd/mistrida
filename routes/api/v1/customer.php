@@ -1,10 +1,12 @@
 <?php
 
 use App\Http\Controllers\Api\V1\Customer\CustomerBookingController;
+use App\Http\Controllers\Api\V1\Customer\CustomerDeviceTokenController;
 use App\Http\Controllers\Api\V1\Customer\CustomerOfferController;
 use App\Http\Controllers\Api\V1\Customer\CustomerPaymentController;
 use App\Http\Controllers\Api\V1\Customer\CustomerProfileController;
 use App\Http\Controllers\Api\V1\Customer\CustomerReviewController;
+use App\Http\Controllers\Api\V1\Customer\CustomerWebViewSessionController;
 use App\Http\Controllers\Api\V1\UserSupportController;
 use Illuminate\Support\Facades\Route;
 
@@ -24,6 +26,23 @@ Route::prefix('customer')
     ->group(function () {
         Route::get('/profile', [CustomerProfileController::class, 'show'])->name('profile.show');
         Route::put('/profile', [CustomerProfileController::class, 'update'])->name('profile.update');
+
+        Route::post('/webview/session-exchange', [CustomerWebViewSessionController::class, 'exchange'])
+            ->middleware('throttle:30,1')
+            ->name('webview.session-exchange');
+        Route::post('/webview/logout', [CustomerWebViewSessionController::class, 'logout'])
+            ->middleware('throttle:30,1')
+            ->name('webview.logout');
+
+        Route::post('/device-tokens', [CustomerDeviceTokenController::class, 'store'])
+            ->middleware('throttle:device-write')
+            ->name('device-tokens.store');
+        Route::post('/device-tokens/refresh', [CustomerDeviceTokenController::class, 'refresh'])
+            ->middleware('throttle:device-write')
+            ->name('device-tokens.refresh');
+        Route::delete('/device-tokens', [CustomerDeviceTokenController::class, 'destroy'])
+            ->middleware('throttle:device-write')
+            ->name('device-tokens.destroy');
 
         Route::prefix('addresses')->name('addresses.')->group(function () {
             Route::get('/', [CustomerProfileController::class, 'addresses'])->name('index');

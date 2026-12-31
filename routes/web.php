@@ -33,8 +33,21 @@ Route::get('/robots.txt', [PublicWebsiteController::class, 'robots'])->name('web
 
 Route::get('/login', fn () => view('website.login'))->middleware('guest')->name('login');
 Route::get('/register', fn () => view('website.register'))->middleware('guest')->name('register');
+Route::get('/customer/webview/restore', [\App\Http\Controllers\Api\V1\Customer\CustomerWebViewSessionController::class, 'restore'])
+    ->middleware('throttle:20,1')
+    ->name('customer.webview.restore');
 Route::post('/logout', function (\Illuminate\Http\Request $request) {
-    \Illuminate\Support\Facades\Auth::logout();
+    $userId = \Illuminate\Support\Facades\Auth::id();
+    $tokenId = $request->hasSession() ? $request->session()->get('webview_sanctum_token_id') : null;
+    if ($userId && $tokenId) {
+        \Laravel\Sanctum\PersonalAccessToken::query()
+            ->whereKey((int) $tokenId)
+            ->where('tokenable_id', (int) $userId)
+            ->where('tokenable_type', \App\Models\User::class)
+            ->delete();
+    }
+
+    \Illuminate\Support\Facades\Auth::guard('web')->logout();
     $request->session()->invalidate();
     $request->session()->regenerateToken();
 
@@ -89,7 +102,7 @@ Route::prefix('partner')->name('partner.')->group(function () {
     Route::get('/register', fn () => view('partner.register'))->name('register');
     Route::get('/login', fn () => view('partner.login'))->middleware('guest')->name('login');
     Route::post('/logout', function (\Illuminate\Http\Request $request) {
-        \Illuminate\Support\Facades\Auth::logout();
+        \Illuminate\Support\Facades\Auth::guard('web')->logout();
         if ($request->hasSession()) {
             $request->session()->invalidate();
             $request->session()->regenerateToken();
