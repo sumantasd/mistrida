@@ -149,11 +149,33 @@ class PhonePeGateway implements PaymentGatewayInterface
         }
 
         $data = $response->json() ?? [];
+        if (isset($data['merchantOrderId']) && (string) $data['merchantOrderId'] !== $merchantOrderId) {
+            throw new RuntimeException('PhonePe merchant order ID mismatch.');
+        }
+
         $state = strtoupper((string) ($data['state'] ?? 'PENDING'));
+        $normalized = $this->normalizeState($state);
         $txnId = data_get($data, 'paymentDetails.0.transactionId') ?? data_get($data, 'orderId');
 
+        if ($normalized === PaymentStatus::Paid) {
+            $expectedPaise = (int) round((float) $payment->amount * 100);
+            $actualAmount = $data['amount'] ?? data_get($data, 'paymentDetails.0.amount');
+            if ($actualAmount === null || (int) $actualAmount !== $expectedPaise) {
+                throw new RuntimeException('PhonePe payment amount mismatch.');
+            }
+
+            $actualCurrency = $data['currency'] ?? data_get($data, 'paymentDetails.0.currency');
+            if ($actualCurrency !== null && strtoupper((string) $actualCurrency) !== strtoupper((string) $payment->currency)) {
+                throw new RuntimeException('PhonePe payment currency mismatch.');
+            }
+
+            if (! is_string($txnId) || trim($txnId) === '') {
+                throw new RuntimeException('PhonePe transaction ID missing.');
+            }
+        }
+
         return [
-            'status' => $this->normalizeState($state),
+            'status' => $normalized,
             'gateway_payment_id' => is_string($txnId) ? $txnId : null,
             'gateway_status' => $state,
         ];
@@ -214,7 +236,28 @@ class PhonePeGateway implements PaymentGatewayInterface
 
     public function verifyCallback(Payment $payment, array $payload, array $credentials, string $environment): array
     {
+        $expectedOrderId = $payment->gateway_order_id ?: $payment->payment_number;
+        $providedOrderId = (string) ($payload['merchantOrderId'] ?? $payload['order_id'] ?? '');
+        if ($providedOrderId !== '' && $providedOrderId !== $expectedOrderId) {
+            return [
+                'verified' => false,
+                'status' => $payment->status,
+                'gateway_payment_id' => null,
+                'gateway_status' => 'order_mismatch',
+            ];
+        }
+
         $result = $this->fetchPaymentStatus($payment, $credentials, $environment);
+
+        $providedTxnId = (string) ($payload['transactionId'] ?? $payload['gateway_payment_id'] ?? '');
+        if ($providedTxnId !== '' && $result['gateway_payment_id'] && $providedTxnId !== $result['gateway_payment_id']) {
+            return [
+                'verified' => false,
+                'status' => $payment->status,
+                'gateway_payment_id' => null,
+                'gateway_status' => 'transaction_mismatch',
+            ];
+        }
 
         return [
             'verified' => true,

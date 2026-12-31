@@ -151,11 +151,32 @@ class CashfreeGateway implements PaymentGatewayInterface
         }
 
         $data = $response->json() ?? [];
+        if (isset($data['order_id']) && (string) $data['order_id'] !== $orderId) {
+            throw new RuntimeException('Cashfree order ID mismatch.');
+        }
+
         $orderStatus = strtoupper((string) ($data['order_status'] ?? 'ACTIVE'));
+        $normalized = $this->normalizeOrderStatus($orderStatus);
+        $cfOrderId = isset($data['cf_order_id']) ? trim((string) $data['cf_order_id']) : null;
+
+        if ($normalized === PaymentStatus::Paid) {
+            $expectedPaise = (int) round((float) $payment->amount * 100);
+            if (! isset($data['order_amount']) || (int) round((float) $data['order_amount'] * 100) !== $expectedPaise) {
+                throw new RuntimeException('Cashfree order amount mismatch.');
+            }
+
+            if (! isset($data['order_currency']) || strtoupper((string) $data['order_currency']) !== strtoupper((string) $payment->currency)) {
+                throw new RuntimeException('Cashfree order currency mismatch.');
+            }
+
+            if ($cfOrderId === null || $cfOrderId === '') {
+                throw new RuntimeException('Cashfree order reference missing.');
+            }
+        }
 
         return [
-            'status' => $this->normalizeOrderStatus($orderStatus),
-            'gateway_payment_id' => isset($data['cf_order_id']) ? (string) $data['cf_order_id'] : null,
+            'status' => $normalized,
+            'gateway_payment_id' => ($cfOrderId !== null && $cfOrderId !== '') ? $cfOrderId : null,
             'gateway_status' => $orderStatus,
         ];
     }
@@ -196,6 +217,17 @@ class CashfreeGateway implements PaymentGatewayInterface
 
     public function verifyCallback(Payment $payment, array $payload, array $credentials, string $environment): array
     {
+        $expectedOrderId = $payment->gateway_order_id ?: $payment->payment_number;
+        $providedOrderId = (string) ($payload['order_id'] ?? '');
+        if ($providedOrderId !== '' && $providedOrderId !== $expectedOrderId) {
+            return [
+                'verified' => false,
+                'status' => $payment->status,
+                'gateway_payment_id' => null,
+                'gateway_status' => 'order_mismatch',
+            ];
+        }
+
         $result = $this->fetchPaymentStatus($payment, $credentials, $environment);
 
         return [
