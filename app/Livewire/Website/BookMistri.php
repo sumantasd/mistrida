@@ -17,8 +17,10 @@ use App\Services\Booking\BookingService;
 use App\Services\Customer\CustomerAddressService;
 use App\Services\Location\LocationResolutionService;
 use Carbon\CarbonImmutable;
+use Illuminate\Contracts\Encryption\DecryptException;
 use Illuminate\Contracts\View\View;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Validation\ValidationException;
 use Livewire\Component;
 use Livewire\WithFileUploads;
@@ -534,9 +536,18 @@ class BookMistri extends Component
             ->where('provider_key', 'google_maps')
             ->where('is_enabled', true)
             ->first();
-        $googleMapsApiKey = is_array($googleMaps?->encrypted_credentials)
-            ? trim((string) ($googleMaps->encrypted_credentials['api_key'] ?? ''))
-            : '';
+        $googleMapsApiKey = '';
+        if ($googleMaps !== null) {
+            try {
+                $googleMapsApiKey = is_array($googleMaps->encrypted_credentials)
+                    ? trim((string) ($googleMaps->encrypted_credentials['api_key'] ?? ''))
+                    : '';
+            } catch (DecryptException) {
+                Log::warning('Google Maps encrypted credentials could not be decrypted on booking page.', [
+                    'integration_setting_id' => $googleMaps->id,
+                ]);
+            }
+        }
 
         return view('livewire.website.book-mistri', [
             'basePrice' => $basePrice,

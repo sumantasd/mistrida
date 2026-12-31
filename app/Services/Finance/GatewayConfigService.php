@@ -12,8 +12,11 @@ use App\Services\Admin\ActivityLogger;
 use App\Services\Finance\Gateways\CashfreeGateway;
 use App\Services\Finance\Gateways\PhonePeGateway;
 use App\Services\Finance\Gateways\RazorpayGateway;
+use Illuminate\Contracts\Encryption\DecryptException;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Validation\ValidationException;
 
 class GatewayConfigService
@@ -186,15 +189,27 @@ class GatewayConfigService
             }
 
             $public = is_array($setting->public_config) ? $setting->public_config : [];
-            $creds = is_array($setting->encrypted_credentials) ? $setting->encrypted_credentials : [];
+            $credState = $this->readCredentialsSafely($setting, $providerKey);
+            $creds = $credState['credentials'];
+            $anyCredentialUpdated = false;
 
             foreach ([
                 'merchant_id', 'client_id', 'client_secret', 'client_version',
                 'app_id', 'key_id', 'key_secret', 'webhook_secret',
                 'webhook_username', 'webhook_password', 'api_version',
             ] as $field) {
-                if (isset($data[$field]) && trim((string) $data[$field]) !== '') {
-                    $creds[$field] = trim((string) $data[$field]);
+                if (isset($data[$field])) {
+                    $trimmed = trim((string) $data[$field]);
+                    if ($trimmed === '') {
+                        continue;
+                    }
+                    if ($this->isMaskedPlaceholder($trimmed)) {
+                        throw ValidationException::withMessages([
+                            $field => 'Masked placeholder values cannot be saved as credentials. Please enter the actual value.',
+                        ]);
+                    }
+                    $creds[$field] = $trimmed;
+                    $anyCredentialUpdated = true;
                 }
             }
 
@@ -215,12 +230,25 @@ class GatewayConfigService
                 $public['last_tested_at'] = null;
             }
 
-            $setting->fill([
+            $attributes = [
                 'public_config' => $public,
-                'encrypted_credentials' => $creds,
                 'updated_by' => $actor->id,
-            ]);
+            ];
+            if (! $credState['unreadable']) {
+                $attributes['encrypted_credentials'] = $creds;
+            }
+
+            $setting->fill($attributes);
             $setting->save();
+
+            if ($credState['unreadable'] && $anyCredentialUpdated) {
+                DB::table('integration_settings')
+                    ->where('id', $setting->id)
+                    ->update([
+                        'encrypted_credentials' => Crypt::encryptString(json_encode($creds, JSON_THROW_ON_ERROR)),
+                    ]);
+                $setting = $setting->fresh();
+            }
 
             $this->recordHistory($setting, 'updated', $actor);
             $this->forgetCache();
@@ -256,7 +284,13 @@ class GatewayConfigService
 
             $public = is_array($setting->public_config) ? $setting->public_config : [];
             $environment = (string) ($public['environment'] ?? 'sandbox');
-            $creds = is_array($setting->encrypted_credentials) ? $setting->encrypted_credentials : [];
+            $credState = $this->readCredentialsSafely($setting, $providerKey);
+            if ($credState['unreadable']) {
+                throw ValidationException::withMessages([
+                    'provider_key' => "{$adapter->label()} stored credentials could not be decrypted and must be reconfigured before testing.",
+                ]);
+            }
+            $creds = $credState['credentials'];
 
             $result = $adapter->testConnection($creds, $environment);
 
@@ -314,7 +348,13 @@ class GatewayConfigService
 
             $public = is_array($target->public_config) ? $target->public_config : [];
             $environment = (string) ($public['environment'] ?? 'sandbox');
-            $creds = is_array($target->encrypted_credentials) ? $target->encrypted_credentials : [];
+            $credState = $this->readCredentialsSafely($target, $providerKey);
+            if ($credState['unreadable']) {
+                throw ValidationException::withMessages([
+                    'provider_key' => "{$adapter->label()} stored credentials could not be decrypted and must be reconfigured before activation.",
+                ]);
+            }
+            $creds = $credState['credentials'];
 
             $errors = $adapter->validateCredentials($creds, $environment);
             if ($errors !== []) {
@@ -440,11 +480,32 @@ class GatewayConfigService
             $public['version'] = $currentVersion + 1;
             $public['environment'] = $history->environment;
 
-            $setting->update([
-                'public_config' => $public,
-                'encrypted_credentials' => $history->encrypted_credentials,
-                'updated_by' => $actor->id,
-            ]);
+            $credState = $this->readCredentialsSafely($history, $history->provider_key);
+            if ($credState['unreadable']) {
+                throw ValidationException::withMessages([
+                    'history_id' => "{$adapter->label()} snapshot credentials could not be decrypted with the current application key.",
+                ]);
+            }
+
+            $currentState = $this->readCredentialsSafely($setting, $history->provider_key);
+            if ($currentState['unreadable']) {
+                $setting->update([
+                    'public_config' => $public,
+                    'updated_by' => $actor->id,
+                ]);
+                DB::table('integration_settings')
+                    ->where('id', $setting->id)
+                    ->update([
+                        'encrypted_credentials' => Crypt::encryptString(json_encode($credState['credentials'], JSON_THROW_ON_ERROR)),
+                    ]);
+                $setting = $setting->fresh();
+            } else {
+                $setting->update([
+                    'public_config' => $public,
+                    'encrypted_credentials' => $credState['credentials'],
+                    'updated_by' => $actor->id,
+                ]);
+            }
 
             $this->recordHistory($setting, 'rolled_back', $actor);
             $this->forgetCache();
@@ -559,7 +620,13 @@ class GatewayConfigService
         $adapter = $this->adapter($setting->provider_key);
         $public = is_array($setting->public_config) ? $setting->public_config : [];
         $environment = (string) ($public['environment'] ?? 'sandbox');
-        $creds = is_array($setting->encrypted_credentials) ? $setting->encrypted_credentials : [];
+        $credState = $this->readCredentialsSafely($setting, $setting->provider_key);
+        if ($credState['unreadable']) {
+            throw ValidationException::withMessages([
+                'payment_method' => "{$adapter->label()} stored credentials could not be decrypted and require reconfiguration.",
+            ]);
+        }
+        $creds = $credState['credentials'];
 
         $errors = $adapter->validateCredentials($creds, $environment);
         if ($errors !== []) {
@@ -580,6 +647,7 @@ class GatewayConfigService
     protected function recordHistory(IntegrationSetting $setting, string $action, User $actor): void
     {
         $public = is_array($setting->public_config) ? $setting->public_config : [];
+        $credState = $this->readCredentialsSafely($setting, $setting->provider_key);
 
         IntegrationSettingHistory::query()->create([
             'integration_setting_id' => $setting->id,
@@ -589,7 +657,7 @@ class GatewayConfigService
             'is_enabled' => (bool) $setting->is_enabled,
             'is_active' => (bool) $setting->is_enabled,
             'public_config' => $public,
-            'encrypted_credentials' => $setting->encrypted_credentials,
+            'encrypted_credentials' => $credState['unreadable'] ? [] : $credState['credentials'],
             'connection_test_status' => $public['last_test_status'] ?? null,
             'connection_test_message' => $public['last_test_message'] ?? null,
             'action' => $action,
@@ -605,13 +673,19 @@ class GatewayConfigService
     {
         $adapter = $this->adapter($providerKey);
         $public = is_array($setting?->public_config) ? $setting->public_config : [];
-        $creds = is_array($setting?->encrypted_credentials) ? $setting->encrypted_credentials : [];
+        $credState = $this->readCredentialsSafely($setting, $providerKey);
+        $creds = $credState['credentials'];
+        $unreadable = $credState['unreadable'];
         $environment = (string) ($public['environment'] ?? 'sandbox');
-        $validationErrors = $adapter->validateCredentials($creds, $environment);
+        $validationErrors = $unreadable
+            ? ['Stored credentials could not be decrypted and require reconfiguration.']
+            : $adapter->validateCredentials($creds, $environment);
 
         $masked = [];
-        foreach ($creds as $k => $v) {
-            $masked[$k] = $this->maskSecret((string) $v);
+        if (! $unreadable) {
+            foreach ($creds as $k => $v) {
+                $masked[$k] = $this->maskSecret((string) $v);
+            }
         }
 
         return [
@@ -624,7 +698,8 @@ class GatewayConfigService
             'version' => (int) ($public['version'] ?? 1),
             'callback_url' => $public['callback_url'] ?? null,
             'webhook_url' => url("/api/v1/webhooks/{$providerKey}"),
-            'has_credentials' => $validationErrors === [],
+            'has_credentials' => ! $unreadable && $validationErrors === [],
+            'credentials_unreadable' => $unreadable,
             'credential_errors' => $validationErrors,
             'masked_fields' => $masked,
             'last_test_status' => $public['last_test_status'] ?? null,
@@ -648,6 +723,36 @@ class GatewayConfigService
         }
 
         return str_repeat('*', max(4, $len - 4)).mb_substr($trimmed, -4);
+    }
+
+    /**
+     * @return array{credentials: array<string, mixed>, unreadable: bool}
+     */
+    protected function readCredentialsSafely(IntegrationSetting|IntegrationSettingHistory|null $record, string $providerKey): array
+    {
+        if (! $record) {
+            return ['credentials' => [], 'unreadable' => false];
+        }
+
+        try {
+            $creds = $record->encrypted_credentials;
+
+            return [
+                'credentials' => is_array($creds) ? $creds : [],
+                'unreadable' => false,
+            ];
+        } catch (DecryptException) {
+            Log::warning('Payment gateway encrypted credentials could not be decrypted and require reconfiguration.', [
+                'provider_key' => $providerKey,
+            ]);
+
+            return ['credentials' => [], 'unreadable' => true];
+        }
+    }
+
+    protected function isMaskedPlaceholder(string $value): bool
+    {
+        return preg_match('/^\*{4,}/', trim($value)) === 1;
     }
 
     protected function forgetCache(): void

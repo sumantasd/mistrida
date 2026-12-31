@@ -101,6 +101,13 @@
                         @endif
                     </div>
 
+                    @if ($provider['credentials_unreadable'] ?? false)
+                        <div class="rounded-lg bg-rose-50 border border-rose-200 p-3 text-xs text-rose-800 space-y-1">
+                            <p class="font-bold">Reconfiguration Required</p>
+                            <p>Stored credentials could not be decrypted with the current application key. Enter replacement credentials below and click Save Credentials.</p>
+                        </div>
+                    @endif
+
                     <form wire:submit="saveProvider('{{ $key }}')" class="space-y-3">
                         <div>
                             <label class="block text-xs font-medium text-slate-600 mb-1">Environment</label>
