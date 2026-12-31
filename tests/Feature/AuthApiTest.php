@@ -12,6 +12,7 @@ use App\Services\Otp\Contracts\OtpProviderInterface;
 use App\Services\Otp\DTOs\OtpDeliveryResult;
 use Database\Seeders\RoleAndPermissionSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Tests\TestCase;
 
@@ -23,6 +24,12 @@ class AuthApiTest extends TestCase
     {
         parent::setUp();
         $this->seed(RoleAndPermissionSeeder::class);
+
+        DB::table('system_settings')->insert([
+            ['group' => 'auth_otp', 'key' => 'otp_enabled', 'value' => '1', 'is_public' => false, 'created_at' => now(), 'updated_at' => now()],
+            ['group' => 'auth_otp', 'key' => 'whatsapp_otp_enabled', 'value' => '1', 'is_public' => false, 'created_at' => now(), 'updated_at' => now()],
+            ['group' => 'auth_otp', 'key' => 'default_otp_provider', 'value' => 'whatsapp', 'is_public' => false, 'created_at' => now(), 'updated_at' => now()],
+        ]);
     }
 
     private function bindFakeProvider(?string &$capturedOtp): void

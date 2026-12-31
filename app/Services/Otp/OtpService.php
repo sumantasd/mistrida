@@ -11,6 +11,7 @@ use App\Exceptions\Otp\OtpVerificationException;
 use App\Models\OtpVerification;
 use App\Services\Auth\AuthAuditService;
 use App\Services\Otp\Contracts\OtpProviderInterface;
+use App\Services\Otp\Providers\DevelopmentOtpProvider;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Schema;
@@ -117,7 +118,7 @@ class OtpService
         }
 
         try {
-            $result = $this->provider->send($normalized, $plainOtp, $channel, $purpose);
+            $result = $this->resolveDeliveryProvider($channel, $otpSettings)->send($normalized, $plainOtp, $channel, $purpose);
         } catch (Throwable $e) {
             $this->markDeliveryFailed($otpRecord, $authMethod, $normalized, $userId, $ipAddress, $userAgent, $e->getMessage());
             throw new OtpDeliveryException('Unable to deliver OTP at this time.', previous: $e);
@@ -367,7 +368,29 @@ class OtpService
     }
 
     /**
-     * @return array{otp_length: int, expiry_seconds: int, resend_cooldown_seconds: int, max_attempts: int}
+     * @param  array{development_mode: bool, whatsapp_otp_enabled: bool, msg91_otp_enabled: bool}  $otpSettings
+     */
+    private function resolveDeliveryProvider(OtpChannel $channel, array $otpSettings): OtpProviderInterface
+    {
+        if (! ($this->provider instanceof DevelopmentOtpProvider)) {
+            return $this->provider;
+        }
+
+        if ($otpSettings['development_mode']) {
+            return $this->provider;
+        }
+
+        $factory = app(OtpProviderFactory::class);
+
+        return match ($channel) {
+            OtpChannel::WhatsApp => $otpSettings['whatsapp_otp_enabled'] ? $factory->make('whatsapp') : $this->provider,
+            OtpChannel::Sms => $otpSettings['msg91_otp_enabled'] ? $factory->make('msg91') : $this->provider,
+            default => $this->provider,
+        };
+    }
+
+    /**
+     * @return array{otp_length: int, expiry_seconds: int, resend_cooldown_seconds: int, max_attempts: int, development_mode: bool, whatsapp_otp_enabled: bool, msg91_otp_enabled: bool}
      */
     private function resolveOtpSettings(): array
     {
@@ -388,6 +411,15 @@ class OtpService
             'max_attempts' => isset($rows['max_attempts']) && is_numeric($rows['max_attempts'])
                 ? max(1, (int) $rows['max_attempts'])
                 : (int) config('otp.max_attempts', 5),
+            'development_mode' => isset($rows['development_mode'])
+                ? filter_var($rows['development_mode'], FILTER_VALIDATE_BOOLEAN)
+                : ((string) config('otp.driver', 'development') === 'development'),
+            'whatsapp_otp_enabled' => isset($rows['whatsapp_otp_enabled'])
+                ? filter_var($rows['whatsapp_otp_enabled'], FILTER_VALIDATE_BOOLEAN)
+                : false,
+            'msg91_otp_enabled' => isset($rows['msg91_otp_enabled'])
+                ? filter_var($rows['msg91_otp_enabled'], FILTER_VALIDATE_BOOLEAN)
+                : false,
         ];
     }
 }

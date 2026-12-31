@@ -31,6 +31,12 @@ class Index extends Component
     public bool $autoExpirePending = true;
 
     // Auth & OTP
+    public bool $passwordLoginEnabled = true;
+    public bool $otpEnabled = false;
+    public bool $whatsappOtpEnabled = false;
+    public bool $firebaseOtpEnabled = false;
+    public bool $msg91OtpEnabled = false;
+    public string $defaultOtpProvider = '';
     public string $activeOtpProvider = 'development';
     public bool $developmentMode = true;
     public int $otpLength = 6;
@@ -38,6 +44,12 @@ class Index extends Component
     public int $resendCooldownSeconds = 60;
     public int $maxAttempts = 5;
     public int $rateLimitPerHour = 5;
+
+    /** @var array<string, array<string, mixed>> */
+    public array $authProvidersOverview = [];
+
+    /** @var array<string, array<string, mixed>> */
+    public array $authProviderForms = [];
 
     // Integrations
     /** @var array<string, array<string, mixed>> */
@@ -126,6 +138,7 @@ class Index extends Component
         abort_unless(auth()->user()?->can('auth.settings.manage'), 403);
 
         $this->validate([
+            'defaultOtpProvider' => ['nullable', 'in:,whatsapp,firebase,msg91'],
             'activeOtpProvider' => ['required', 'in:development,whatsapp,sms'],
             'otpLength' => ['required', 'integer', 'min:4', 'max:8'],
             'expirySeconds' => ['required', 'integer', 'min:60', 'max:1800'],
@@ -136,6 +149,12 @@ class Index extends Component
 
         try {
             $service->updateAuthOtpSettings([
+                'password_login_enabled' => $this->passwordLoginEnabled,
+                'otp_enabled' => $this->otpEnabled,
+                'whatsapp_otp_enabled' => $this->whatsappOtpEnabled,
+                'firebase_otp_enabled' => $this->firebaseOtpEnabled,
+                'msg91_otp_enabled' => $this->msg91OtpEnabled,
+                'default_otp_provider' => $this->defaultOtpProvider !== '' ? $this->defaultOtpProvider : null,
                 'active_provider' => $this->activeOtpProvider,
                 'development_mode' => $this->developmentMode,
                 'otp_length' => $this->otpLength,
@@ -147,6 +166,26 @@ class Index extends Component
 
             $this->loadAll($service);
             $this->flashMessage = 'Authentication & OTP settings saved.';
+        } catch (ValidationException $e) {
+            $this->errorMessage = collect($e->errors())->flatten()->first() ?? $e->getMessage();
+        }
+    }
+
+    public function saveAuthProvider(string $providerKey, SystemSettingsService $service): void
+    {
+        $this->resetMessages();
+        abort_unless(auth()->user()?->can('auth.settings.manage'), 403);
+
+        try {
+            $payload = $this->authProviderForms[$providerKey] ?? [];
+            $service->saveAuthProviderConfig($providerKey, $payload, auth()->user());
+
+            foreach (SystemSettingsService::AUTH_PROVIDERS[$providerKey]['secret_fields'] ?? [] as $secretField) {
+                $this->authProviderForms[$providerKey][$secretField] = '';
+            }
+
+            $this->loadAll($service);
+            $this->flashMessage = (SystemSettingsService::AUTH_PROVIDERS[$providerKey]['label'] ?? $providerKey).' credentials saved.';
         } catch (ValidationException $e) {
             $this->errorMessage = collect($e->errors())->flatten()->first() ?? $e->getMessage();
         }
@@ -195,6 +234,12 @@ class Index extends Component
         $this->autoExpirePending = $booking['auto_expire_pending'];
 
         $otp = $service->getAuthOtpSettings();
+        $this->passwordLoginEnabled = $otp['password_login_enabled'];
+        $this->otpEnabled = $otp['otp_enabled'];
+        $this->whatsappOtpEnabled = $otp['whatsapp_otp_enabled'];
+        $this->firebaseOtpEnabled = $otp['firebase_otp_enabled'];
+        $this->msg91OtpEnabled = $otp['msg91_otp_enabled'];
+        $this->defaultOtpProvider = (string) ($otp['default_otp_provider'] ?? '');
         $this->activeOtpProvider = $otp['active_provider'];
         $this->developmentMode = $otp['development_mode'];
         $this->otpLength = $otp['otp_length'];
@@ -202,6 +247,26 @@ class Index extends Component
         $this->resendCooldownSeconds = $otp['resend_cooldown_seconds'];
         $this->maxAttempts = $otp['max_attempts'];
         $this->rateLimitPerHour = $otp['rate_limit_per_hour'];
+
+        $this->authProvidersOverview = $service->getAuthProvidersOverview();
+        foreach ($this->authProvidersOverview as $key => $item) {
+            $public = $item['public_config'] ?? [];
+            if (! isset($this->authProviderForms[$key])) {
+                $this->authProviderForms[$key] = [];
+            }
+            foreach (SystemSettingsService::AUTH_PROVIDERS[$key]['public_fields'] as $pubField) {
+                $default = match ($pubField) {
+                    'environment' => 'sandbox',
+                    'timeout_seconds' => '10',
+                    'template_language' => 'en_US',
+                    default => '',
+                };
+                $this->authProviderForms[$key][$pubField] = (string) ($public[$pubField] ?? $default);
+            }
+            foreach (SystemSettingsService::AUTH_PROVIDERS[$key]['secret_fields'] as $secField) {
+                $this->authProviderForms[$key][$secField] ??= '';
+            }
+        }
 
         $this->integrationsOverview = $service->getIntegrationsOverview();
         foreach ($this->integrationsOverview['integrations'] as $key => $item) {

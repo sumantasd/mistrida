@@ -9,6 +9,7 @@ use App\Models\User;
 use App\Services\Otp\Contracts\OtpProviderInterface;
 use App\Services\Otp\DTOs\OtpDeliveryResult;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use RuntimeException;
 use Tests\TestCase;
@@ -16,6 +17,16 @@ use Tests\TestCase;
 class OtpApiTest extends TestCase
 {
     use RefreshDatabase;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+
+        DB::table('system_settings')->insert([
+            ['group' => 'auth_otp', 'key' => 'otp_enabled', 'value' => '1', 'is_public' => false, 'created_at' => now(), 'updated_at' => now()],
+            ['group' => 'auth_otp', 'key' => 'whatsapp_otp_enabled', 'value' => '1', 'is_public' => false, 'created_at' => now(), 'updated_at' => now()],
+        ]);
+    }
 
     private function bindFakeProvider(?string &$capturedOtp, bool $shouldSucceed = true, bool $throwException = false): void
     {

@@ -31,6 +31,12 @@ class SystemSettingsService
     ];
 
     public const AUTH_OTP_DEFAULTS = [
+        'password_login_enabled' => true,
+        'otp_enabled' => false,
+        'whatsapp_otp_enabled' => false,
+        'firebase_otp_enabled' => false,
+        'msg91_otp_enabled' => false,
+        'default_otp_provider' => null,
         'active_provider' => 'development',
         'development_mode' => true,
         'otp_mandatory' => false,
@@ -41,20 +47,35 @@ class SystemSettingsService
         'rate_limit_per_hour' => 5,
     ];
 
+    public const AUTH_PROVIDERS = [
+        'whatsapp_otp' => [
+            'label' => 'WhatsApp Business Cloud API',
+            'public_fields' => ['environment', 'phone_number_id', 'business_account_id', 'template_name', 'template_language', 'timeout_seconds'],
+            'secret_fields' => ['access_token'],
+            'required_public' => ['phone_number_id', 'template_name'],
+            'required_secret' => ['access_token'],
+            'toggle_key' => 'whatsapp_otp_enabled',
+        ],
+        'msg91_otp' => [
+            'label' => 'MSG91 SMS Gateway',
+            'public_fields' => ['environment', 'template_id', 'sender_id', 'timeout_seconds'],
+            'secret_fields' => ['auth_key'],
+            'required_public' => ['template_id'],
+            'required_secret' => ['auth_key'],
+            'toggle_key' => 'msg91_otp_enabled',
+        ],
+        'firebase_otp' => [
+            'label' => 'Firebase Phone Authentication',
+            'public_fields' => ['environment', 'project_id', 'timeout_seconds'],
+            'secret_fields' => ['web_api_key', 'service_account_json'],
+            'required_public' => ['project_id'],
+            'required_secret' => [],
+            'toggle_key' => 'firebase_otp_enabled',
+        ],
+    ];
+
     /** @var array<string, array{category: string, label: string, required_fields: list<string>, fields: list<string>}> */
     public const INTEGRATIONS = [
-        'whatsapp' => [
-            'category' => 'auth',
-            'label' => 'WhatsApp OTP Provider',
-            'required_fields' => ['api_key', 'sender_id'],
-            'fields' => ['api_key', 'sender_id', 'webhook_secret'],
-        ],
-        'sms' => [
-            'category' => 'auth',
-            'label' => 'SMS OTP Provider',
-            'required_fields' => ['api_key', 'sender_id'],
-            'fields' => ['api_key', 'sender_id', 'template_id'],
-        ],
         'email' => [
             'category' => 'notification',
             'label' => 'Transactional Email Provider',
@@ -189,7 +210,37 @@ class SystemSettingsService
     {
         $rows = $this->groupMap('auth_otp');
 
+        $passwordLoginEnabled = isset($rows['password_login_enabled'])
+            ? filter_var($rows['password_login_enabled'], FILTER_VALIDATE_BOOLEAN)
+            : true;
+
+        $otpEnabled = isset($rows['otp_enabled'])
+            ? filter_var($rows['otp_enabled'], FILTER_VALIDATE_BOOLEAN)
+            : false;
+
+        $whatsappEnabled = isset($rows['whatsapp_otp_enabled'])
+            ? filter_var($rows['whatsapp_otp_enabled'], FILTER_VALIDATE_BOOLEAN)
+            : false;
+
+        $firebaseEnabled = isset($rows['firebase_otp_enabled'])
+            ? filter_var($rows['firebase_otp_enabled'], FILTER_VALIDATE_BOOLEAN)
+            : false;
+
+        $msg91Enabled = isset($rows['msg91_otp_enabled'])
+            ? filter_var($rows['msg91_otp_enabled'], FILTER_VALIDATE_BOOLEAN)
+            : false;
+
+        $defaultProvider = isset($rows['default_otp_provider']) && in_array($rows['default_otp_provider'], ['whatsapp', 'firebase', 'msg91'], true)
+            ? (string) $rows['default_otp_provider']
+            : null;
+
         return [
+            'password_login_enabled' => $passwordLoginEnabled,
+            'otp_enabled' => $otpEnabled,
+            'whatsapp_otp_enabled' => $whatsappEnabled,
+            'firebase_otp_enabled' => $firebaseEnabled,
+            'msg91_otp_enabled' => $msg91Enabled,
+            'default_otp_provider' => $defaultProvider,
             'active_provider' => (string) ($rows['active_provider'] ?? config('otp.driver', self::AUTH_OTP_DEFAULTS['active_provider'])),
             'development_mode' => isset($rows['development_mode'])
                 ? filter_var($rows['development_mode'], FILTER_VALIDATE_BOOLEAN)
@@ -211,6 +262,36 @@ class SystemSettingsService
      */
     public function updateAuthOtpSettings(array $data, User $actor): array
     {
+        $passwordLoginEnabled = array_key_exists('password_login_enabled', $data)
+            ? ! empty($data['password_login_enabled'])
+            : true;
+        $otpEnabled = ! empty($data['otp_enabled']);
+        $whatsappEnabled = ! empty($data['whatsapp_otp_enabled']);
+        $firebaseEnabled = ! empty($data['firebase_otp_enabled']);
+        $msg91Enabled = ! empty($data['msg91_otp_enabled']);
+        $defaultOtpProvider = isset($data['default_otp_provider']) && in_array($data['default_otp_provider'], ['whatsapp', 'firebase', 'msg91'], true)
+            ? (string) $data['default_otp_provider']
+            : null;
+
+        if (! $passwordLoginEnabled && ! $otpEnabled) {
+            throw ValidationException::withMessages([
+                'password_login_enabled' => 'At least one authentication method (Password Login or OTP) must remain enabled.',
+            ]);
+        }
+
+        if (! $passwordLoginEnabled && $otpEnabled) {
+            $overview = $this->getAuthProvidersOverview();
+            $hasUsableOtpProvider = ($whatsappEnabled && ($overview['whatsapp_otp']['is_configured'] ?? false))
+                || ($firebaseEnabled && ($overview['firebase_otp']['is_configured'] ?? false))
+                || ($msg91Enabled && ($overview['msg91_otp']['is_configured'] ?? false));
+
+            if (! $hasUsableOtpProvider) {
+                throw ValidationException::withMessages([
+                    'password_login_enabled' => 'Cannot disable Password Login unless at least one OTP provider (WhatsApp, Firebase, or MSG91) is enabled and configured in Integrations.',
+                ]);
+            }
+        }
+
         $provider = (string) ($data['active_provider'] ?? 'development');
         $devMode = ! empty($data['development_mode']);
 
@@ -228,26 +309,176 @@ class SystemSettingsService
         }
 
         $pairs = [
+            'password_login_enabled' => $passwordLoginEnabled ? '1' : '0',
+            'otp_enabled' => $otpEnabled ? '1' : '0',
+            'whatsapp_otp_enabled' => $whatsappEnabled ? '1' : '0',
+            'firebase_otp_enabled' => $firebaseEnabled ? '1' : '0',
+            'msg91_otp_enabled' => $msg91Enabled ? '1' : '0',
+            'default_otp_provider' => $defaultOtpProvider ?? '',
             'active_provider' => $provider,
             'development_mode' => $devMode ? '1' : '0',
             'otp_mandatory' => ! empty($data['otp_mandatory']) ? '1' : '0',
-            'otp_length' => (string) (int) $data['otp_length'],
-            'expiry_seconds' => (string) (int) $data['expiry_seconds'],
-            'resend_cooldown_seconds' => (string) (int) $data['resend_cooldown_seconds'],
-            'max_attempts' => (string) (int) $data['max_attempts'],
-            'rate_limit_per_hour' => (string) (int) $data['rate_limit_per_hour'],
+            'otp_length' => (string) (int) ($data['otp_length'] ?? 6),
+            'expiry_seconds' => (string) (int) ($data['expiry_seconds'] ?? 300),
+            'resend_cooldown_seconds' => (string) (int) ($data['resend_cooldown_seconds'] ?? 60),
+            'max_attempts' => (string) (int) ($data['max_attempts'] ?? 5),
+            'rate_limit_per_hour' => (string) (int) ($data['rate_limit_per_hour'] ?? 5),
         ];
 
         $this->persistGroup('auth_otp', $pairs, []);
 
         $this->activityLogger->log(
             action: 'settings.auth_otp_updated',
-            summary: "Updated authentication & OTP settings (provider: {$provider})",
+            summary: "Updated authentication & OTP settings (password: ".($passwordLoginEnabled ? 'ON' : 'OFF').", otp: ".($otpEnabled ? 'ON' : 'OFF').')',
             actor: $actor,
-            newValues: ['setting_group' => 'auth_otp', 'setting_key' => 'active_provider', 'status' => $provider]
+            newValues: ['setting_group' => 'auth_otp', 'setting_key' => 'otp_enabled', 'status' => $otpEnabled ? 'enabled' : 'disabled']
         );
 
         return $this->getAuthOtpSettings();
+    }
+
+    /**
+     * @return array<string, array<string, mixed>>
+     */
+    public function getAuthProvidersOverview(): array
+    {
+        $rows = IntegrationSetting::query()
+            ->where('category', 'auth')
+            ->whereIn('provider_key', array_keys(self::AUTH_PROVIDERS))
+            ->get()
+            ->keyBy('provider_key');
+
+        $authSettings = $this->getAuthOtpSettings();
+        $otpMasterOn = (bool) ($authSettings['otp_enabled'] ?? false);
+
+        $out = [];
+        foreach (self::AUTH_PROVIDERS as $key => $meta) {
+            $setting = $rows->get($key);
+            $public = is_array($setting?->public_config) ? $setting->public_config : [];
+            $creds = is_array($setting?->encrypted_credentials) ? $setting->encrypted_credentials : [];
+
+            $masked = [];
+            foreach ($meta['secret_fields'] as $field) {
+                $masked[$field] = $this->maskSecret((string) ($creds[$field] ?? ''));
+            }
+
+            $missing = [];
+            foreach ($meta['required_public'] as $req) {
+                if (trim((string) ($public[$req] ?? '')) === '') {
+                    $missing[] = $req;
+                }
+            }
+            foreach ($meta['required_secret'] as $req) {
+                if (trim((string) ($creds[$req] ?? '')) === '') {
+                    $missing[] = $req;
+                }
+            }
+
+            $providerToggleOn = (bool) ($authSettings[$meta['toggle_key']] ?? false);
+
+            $out[$key] = [
+                'provider_key' => $key,
+                'label' => $meta['label'],
+                'is_enabled' => $otpMasterOn && $providerToggleOn,
+                'provider_toggle_on' => $providerToggleOn,
+                'is_configured' => $missing === [],
+                'missing_fields' => $missing,
+                'environment' => (string) ($public['environment'] ?? 'sandbox'),
+                'test_status' => (string) ($public['test_status'] ?? 'testing_required'),
+                'public_config' => $public,
+                'masked_fields' => $masked,
+                'updated_at' => $setting?->updated_at?->toIso8601String(),
+            ];
+        }
+
+        return $out;
+    }
+
+    /**
+     * @param  array<string, mixed>  $data
+     * @return array<string, mixed>
+     */
+    public function saveAuthProviderConfig(string $providerKey, array $data, User $actor): array
+    {
+        if (! array_key_exists($providerKey, self::AUTH_PROVIDERS)) {
+            throw ValidationException::withMessages([
+                'provider_key' => "Unsupported auth provider: {$providerKey}.",
+            ]);
+        }
+
+        $meta = self::AUTH_PROVIDERS[$providerKey];
+
+        return DB::transaction(function () use ($providerKey, $meta, $data, $actor): array {
+            $setting = IntegrationSetting::query()
+                ->where('category', 'auth')
+                ->where('provider_key', $providerKey)
+                ->lockForUpdate()
+                ->first();
+
+            if (! $setting) {
+                $setting = new IntegrationSetting([
+                    'category' => 'auth',
+                    'provider_key' => $providerKey,
+                    'is_enabled' => false,
+                ]);
+            }
+
+            $public = is_array($setting->public_config) ? $setting->public_config : [];
+            $creds = is_array($setting->encrypted_credentials) ? $setting->encrypted_credentials : [];
+
+            foreach ($meta['public_fields'] as $field) {
+                if (array_key_exists($field, $data)) {
+                    $public[$field] = is_string($data[$field]) ? trim($data[$field]) : $data[$field];
+                }
+            }
+
+            foreach ($meta['secret_fields'] as $field) {
+                if (isset($data[$field])) {
+                    $trimmed = trim((string) $data[$field]);
+                    if ($trimmed === '') {
+                        continue;
+                    }
+                    if (preg_match('/^\*{4,}/', $trimmed) === 1) {
+                        throw ValidationException::withMessages([
+                            $field => 'Masked placeholder values cannot be saved as credentials.',
+                        ]);
+                    }
+                    $creds[$field] = $trimmed;
+                }
+            }
+
+            foreach ($meta['required_public'] as $req) {
+                if (trim((string) ($public[$req] ?? '')) === '') {
+                    throw ValidationException::withMessages([
+                        $req => ucfirst(str_replace('_', ' ', $req)).' is required.',
+                    ]);
+                }
+            }
+            foreach ($meta['required_secret'] as $req) {
+                if (trim((string) ($creds[$req] ?? '')) === '') {
+                    throw ValidationException::withMessages([
+                        $req => ucfirst(str_replace('_', ' ', $req)).' is required.',
+                    ]);
+                }
+            }
+
+            $setting->fill([
+                'public_config' => $public,
+                'encrypted_credentials' => $creds,
+                'updated_by' => $actor->id,
+            ]);
+            $setting->save();
+
+            $this->activityLogger->log(
+                action: 'auth_provider.updated',
+                summary: "Updated {$meta['label']} configuration",
+                actor: $actor,
+                subject: $setting,
+                newValues: ['provider_code' => $providerKey]
+            );
+
+            return $this->getAuthProvidersOverview()[$providerKey];
+        });
     }
 
     /**

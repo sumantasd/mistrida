@@ -17,6 +17,7 @@ use App\Services\Otp\DTOs\OtpDeliveryResult;
 use App\Services\Otp\OtpService;
 use Database\Seeders\RoleAndPermissionSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Route;
 use RuntimeException;
 use Tests\TestCase;
@@ -29,6 +30,11 @@ class AuthSecurityRegressionTest extends TestCase
     {
         parent::setUp();
         $this->seed(RoleAndPermissionSeeder::class);
+
+        DB::table('system_settings')->insert([
+            ['group' => 'auth_otp', 'key' => 'otp_enabled', 'value' => '1', 'is_public' => false, 'created_at' => now(), 'updated_at' => now()],
+            ['group' => 'auth_otp', 'key' => 'whatsapp_otp_enabled', 'value' => '1', 'is_public' => false, 'created_at' => now(), 'updated_at' => now()],
+        ]);
     }
 
     private function bindFakeProvider(?string &$capturedOtp): void
