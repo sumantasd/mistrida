@@ -23,6 +23,14 @@ use Illuminate\Support\Facades\Route;
 
 Route::prefix('customer')
     ->name('customer.')
+    ->group(function () {
+        Route::post('/webview/redeem-native-token', [CustomerWebViewSessionController::class, 'redeemNativeToken'])
+            ->middleware('throttle:20,1')
+            ->name('webview.redeem-native-token');
+    });
+
+Route::prefix('customer')
+    ->name('customer.')
     ->middleware(['auth:sanctum', 'ability:customer', 'role:customer'])
     ->group(function () {
         Route::get('/profile', [CustomerProfileController::class, 'show'])->name('profile.show');

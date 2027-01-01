@@ -19,6 +19,7 @@ use Laravel\Sanctum\PersonalAccessToken;
 class CustomerWebViewSessionController extends BaseApiController
 {
     private const EXCHANGE_TTL_SECONDS = 90;
+    private const NATIVE_EXCHANGE_TTL_SECONDS = 30;
 
     public function exchange(Request $request): JsonResponse
     {
@@ -163,9 +164,161 @@ class CustomerWebViewSessionController extends BaseApiController
         );
     }
 
+    public function issueNativeExchange(Request $request, AuthAuditService $audit): JsonResponse
+    {
+        /** @var User|null $user */
+        $user = Auth::guard('web')->user();
+
+        if (
+            ! $user
+            || $user->status !== UserStatus::Active
+            || ! $user->hasRole('customer')
+            || $user->hasAnyRole(['super_admin', 'admin', 'staff'])
+        ) {
+            return $this->error('Account is not authorized for Customer native token exchange.', 403);
+        }
+
+        $validated = $request->validate([
+            'device_id' => ['required', 'string', 'min:8', 'max:150'],
+            'public_key_spki_b64' => ['nullable', 'string', 'max:512'],
+        ]);
+
+        $deviceId = trim((string) $validated['device_id']);
+        $publicKeySpkiB64 = isset($validated['public_key_spki_b64']) && trim((string) $validated['public_key_spki_b64']) !== ''
+            ? trim((string) $validated['public_key_spki_b64'])
+            : null;
+
+        if ($publicKeySpkiB64 !== null && base64_decode($publicKeySpkiB64, true) === false) {
+            return $this->error('Invalid public key encoding.', 422);
+        }
+
+        if ($request->hasSession()) {
+            $request->session()->put('webview_device_id', $deviceId);
+        }
+
+        $exchangeCode = Str::random(64);
+        $cacheKey = $this->nativeExchangeCacheKey($exchangeCode);
+
+        Cache::put($cacheKey, [
+            'user_id' => $user->id,
+            'device_id' => $deviceId,
+            'public_key_spki_b64' => $publicKeySpkiB64,
+        ], now()->addSeconds(self::NATIVE_EXCHANGE_TTL_SECONDS));
+
+        $audit->record(
+            event: 'customer_native_exchange_issued',
+            authMethod: 'webview_session_bridge',
+            status: AuthAuditStatus::Success,
+            identifier: $user->phone ?? $user->email,
+            userId: $user->id,
+            ipAddress: $request->ip(),
+            userAgent: $request->userAgent(),
+        );
+
+        return $this->success(
+            data: [
+                'exchange_code' => $exchangeCode,
+                'expires_in_seconds' => self::NATIVE_EXCHANGE_TTL_SECONDS,
+            ],
+            message: 'Single-use native exchange code generated.',
+        );
+    }
+
+    public function redeemNativeToken(Request $request, AuthAuditService $audit): JsonResponse
+    {
+        $validated = $request->validate([
+            'exchange_code' => ['required', 'string', 'size:64'],
+            'device_id' => ['required', 'string', 'min:8', 'max:150'],
+            'device_name' => ['nullable', 'string', 'min:2', 'max:100'],
+            'signature' => ['nullable', 'string', 'max:512'],
+        ]);
+
+        $exchangeCode = trim((string) $validated['exchange_code']);
+        $deviceId = trim((string) $validated['device_id']);
+        $signature = isset($validated['signature']) ? trim((string) $validated['signature']) : null;
+        $cacheKey = $this->nativeExchangeCacheKey($exchangeCode);
+        $lockKey = 'native_exchange_lock:'.hash('sha256', $exchangeCode);
+
+        $payload = Cache::lock($lockKey, 5)->block(3, function () use ($cacheKey) {
+            $stored = Cache::get($cacheKey);
+            if (is_array($stored)) {
+                Cache::forget($cacheKey);
+            }
+
+            return $stored;
+        });
+
+        if (! is_array($payload) || empty($payload['user_id']) || empty($payload['device_id'])) {
+            return $this->error('Invalid or expired exchange code.', 401);
+        }
+
+        if (! hash_equals((string) $payload['device_id'], $deviceId)) {
+            return $this->error('Device binding mismatch.', 403);
+        }
+
+        if (! empty($payload['public_key_spki_b64'])) {
+            if ($signature === null || $signature === '') {
+                return $this->error('Proof-of-possession signature is required.', 401);
+            }
+            $rawSig = base64_decode($signature, true);
+            if ($rawSig === false) {
+                return $this->error('Invalid proof-of-possession signature.', 401);
+            }
+            $pem = "-----BEGIN PUBLIC KEY-----\n"
+                .chunk_split((string) $payload['public_key_spki_b64'], 64, "\n")
+                ."-----END PUBLIC KEY-----\n";
+            $verified = openssl_verify("{$exchangeCode}:{$deviceId}", $rawSig, $pem, OPENSSL_ALGO_SHA256);
+            if ($verified !== 1) {
+                return $this->error('Proof-of-possession verification failed.', 401);
+            }
+        }
+
+        $user = User::query()->find((int) $payload['user_id']);
+        if (
+            ! $user
+            || $user->status !== UserStatus::Active
+            || ! $user->hasRole('customer')
+            || $user->hasAnyRole(['super_admin', 'admin', 'staff'])
+        ) {
+            return $this->error('Unauthorized customer account.', 403);
+        }
+
+        $tokenResult = $user->createToken('android-webview:'.$deviceId, ['customer']);
+
+        $audit->record(
+            event: 'customer_native_exchange_redeemed',
+            authMethod: 'webview_session_bridge',
+            status: AuthAuditStatus::Success,
+            identifier: $user->phone ?? $user->email,
+            userId: $user->id,
+            ipAddress: $request->ip(),
+            userAgent: $request->userAgent(),
+        );
+
+        return $this->success(
+            data: [
+                'token' => $tokenResult->plainTextToken,
+                'token_type' => 'Bearer',
+                'user' => [
+                    'id' => $user->id,
+                    'name' => $user->name,
+                    'phone' => $user->phone,
+                    'email' => $user->email,
+                    'status' => $user->status?->value ?? (string) $user->status,
+                ],
+            ],
+            message: 'Native customer Sanctum token issued.',
+        );
+    }
+
     private function cacheKey(string $plainToken): string
     {
         return 'customer_webview_exchange:'.hash('sha256', $plainToken);
+    }
+
+    private function nativeExchangeCacheKey(string $exchangeCode): string
+    {
+        return 'customer_native_exchange:'.hash('sha256', $exchangeCode);
     }
 
     private function sanitizeRedirectPath(?string $raw): string

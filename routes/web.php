@@ -39,12 +39,32 @@ Route::get('/customer/webview/restore', [\App\Http\Controllers\Api\V1\Customer\C
 Route::post('/logout', function (\Illuminate\Http\Request $request) {
     $userId = \Illuminate\Support\Facades\Auth::id();
     $tokenId = $request->hasSession() ? $request->session()->get('webview_sanctum_token_id') : null;
+    $deviceId = $request->hasSession() ? $request->session()->get('webview_device_id') : null;
     if ($userId && $tokenId) {
         \Laravel\Sanctum\PersonalAccessToken::query()
             ->whereKey((int) $tokenId)
             ->where('tokenable_id', (int) $userId)
             ->where('tokenable_type', \App\Models\User::class)
             ->delete();
+    }
+    if ($userId && is_string($deviceId) && trim($deviceId) !== '') {
+        $trimmedDeviceId = trim($deviceId);
+        \Laravel\Sanctum\PersonalAccessToken::query()
+            ->where('tokenable_id', (int) $userId)
+            ->where('tokenable_type', \App\Models\User::class)
+            ->where('name', 'android-webview:'.$trimmedDeviceId)
+            ->delete();
+
+        \App\Models\UserDevice::query()
+            ->where('user_id', (int) $userId)
+            ->where('device_id', $trimmedDeviceId)
+            ->where('platform', \App\Enums\DevicePlatform::Android->value)
+            ->where('is_active', true)
+            ->update([
+                'is_active' => false,
+                'revoked_at' => now(),
+                'revocation_reason' => 'Customer WebView logout',
+            ]);
     }
 
     \Illuminate\Support\Facades\Auth::guard('web')->logout();
@@ -56,6 +76,9 @@ Route::post('/logout', function (\Illuminate\Http\Request $request) {
 
 Route::middleware(['auth', 'role:customer'])->prefix('customer')->name('customer.')->group(function () {
     Route::get('/dashboard', fn () => view('customer.dashboard'))->name('dashboard');
+    Route::post('/webview/native-exchange', [\App\Http\Controllers\Api\V1\Customer\CustomerWebViewSessionController::class, 'issueNativeExchange'])
+        ->middleware('throttle:15,1')
+        ->name('webview.native-exchange');
     Route::get('/bookings/{booking}', [PublicWebsiteController::class, 'customerBookingShow'])->name('bookings.show');
     Route::post('/bookings/{booking}/refresh-otp', [PublicWebsiteController::class, 'customerRefreshBookingOtp'])->name('bookings.refresh-otp');
     Route::get('/profile', fn () => view('customer.profile'))->name('profile');
