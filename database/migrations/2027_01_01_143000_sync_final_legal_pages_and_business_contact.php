@@ -27,6 +27,7 @@ return new class extends Migration
             'cookie-policy' => WebsiteCmsService::defaultCookiePolicyContent(),
             'grievance-redressal-policy' => WebsiteCmsService::defaultGrievanceRedressalContent(),
             'contact-and-legal-information' => WebsiteCmsService::defaultContactAndLegalContent(),
+            'safety-and-misconduct-policy' => WebsiteCmsService::defaultSafetyAndMisconductContent(),
         ];
 
         $effectiveAt = '2027-01-01 00:00:00';
