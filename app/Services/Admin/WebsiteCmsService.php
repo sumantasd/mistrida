@@ -23,6 +23,74 @@ class WebsiteCmsService
 
     public const NAV_LOCATIONS = ['header', 'footer_quick', 'footer_services', 'footer_support'];
 
+    /**
+     * Canonical Legal & Policies pages registry (ordered 1..11).
+     *
+     * @var array<string, array{title: string, order: int, meta: string}>
+     */
+    public const LEGAL_PAGES = [
+        'privacy-policy' => [
+            'title' => 'Privacy Policy',
+            'order' => 1,
+            'meta' => 'Learn how Mistrida Technologies collects, verifies, protects, and uses customer and partner data across bookings, authentication, and payments.',
+        ],
+        'terms-and-conditions' => [
+            'title' => 'Terms & Conditions',
+            'order' => 2,
+            'meta' => 'Review Mistri Da Terms & Conditions for customer bookings, partner verification, service pricing, Pay on Service, and platform usage.',
+        ],
+        'cancellation-and-refund-policy' => [
+            'title' => 'Cancellation & Refund Policy',
+            'order' => 3,
+            'meta' => 'Understand Mistri Da customer booking cancellations, Pay on Service, online payment refund eligibility, and partner wallet recharge rules.',
+        ],
+        'payment-policy' => [
+            'title' => 'Payment Policy',
+            'order' => 4,
+            'meta' => 'Review Pay on Service, Admin-enabled online payment gateways, payment confirmation, failed transactions, and dispute handling on Mistri Da.',
+        ],
+        'service-delivery-policy' => [
+            'title' => 'Service Delivery Policy',
+            'order' => 5,
+            'meta' => 'Learn how Mistri Da handles booking placement, partner assignment, service visits, completion verification, and rescheduling.',
+        ],
+        'mistri-partner-terms' => [
+            'title' => 'Partner Terms & Conditions',
+            'order' => 6,
+            'meta' => 'Review Mistri Da Partner Terms covering registration, KYC verification, booking acceptance, wallet fees, and professional conduct.',
+        ],
+        'user-agreement' => [
+            'title' => 'User Agreement',
+            'order' => 7,
+            'meta' => 'Understand customer account responsibilities, acceptable platform usage, booking obligations, and payment terms on Mistri Da.',
+        ],
+        'disclaimer' => [
+            'title' => 'Disclaimer',
+            'order' => 8,
+            'meta' => 'Read the Mistri Da platform disclaimer explaining our marketplace role, service partner responsibilities, and liability limitations.',
+        ],
+        'cookie-policy' => [
+            'title' => 'Cookie Policy',
+            'order' => 9,
+            'meta' => 'Learn how Mistri Da uses essential session cookies, preference storage, and browser technologies across web and WebView.',
+        ],
+        'grievance-redressal-policy' => [
+            'title' => 'Grievance Redressal Policy',
+            'order' => 10,
+            'meta' => 'View Mistrida Technologies official grievance submission, tracking, and escalation workflow.',
+        ],
+        'contact-and-legal-information' => [
+            'title' => 'Contact & Legal Information',
+            'order' => 11,
+            'meta' => 'Official company identity, registered address, and verified support contact details for Mistrida Technologies.',
+        ],
+        'safety-and-misconduct-policy' => [
+            'title' => 'Safety, Misconduct, Harassment & Personal Responsibility Policy',
+            'order' => 12,
+            'meta' => 'Review Mistrida Technologies standards for expected behaviour, prohibited conduct, individual responsibility, misconduct reporting, and safety enforcement.',
+        ],
+    ];
+
     public function __construct(
         protected ActivityLogger $activityLogger,
         protected NotificationManagementService $notificationService,
@@ -139,6 +207,50 @@ class WebsiteCmsService
                     'display_order' => $order,
                 ]);
             }
+        }
+
+        $this->ensureLegalPages();
+    }
+
+    /**
+     * Safely ensure all 11 Legal & Policies CMS pages exist without overwriting Admin edits.
+     */
+    public function ensureLegalPages(): void
+    {
+        $existingSlugs = CmsPage::withTrashed()
+            ->whereIn('slug', array_keys(self::LEGAL_PAGES))
+            ->pluck('slug')
+            ->all();
+
+        $defaults = [
+            'privacy-policy' => [self::defaultPrivacyPolicyContent(), 'draft'],
+            'terms-and-conditions' => [self::defaultTermsAndConditionsContent(), 'draft'],
+            'cancellation-and-refund-policy' => [self::defaultCancellationAndRefundContent(), 'draft'],
+            'payment-policy' => [self::defaultPaymentPolicyContent(), 'published'],
+            'service-delivery-policy' => [self::defaultServiceDeliveryPolicyContent(), 'published'],
+            'mistri-partner-terms' => [self::defaultPartnerTermsContent(), 'published'],
+            'user-agreement' => [self::defaultUserAgreementContent(), 'published'],
+            'disclaimer' => [self::defaultDisclaimerContent(), 'published'],
+            'cookie-policy' => [self::defaultCookiePolicyContent(), 'published'],
+            'grievance-redressal-policy' => [self::defaultGrievanceRedressalContent(), 'published'],
+            'contact-and-legal-information' => [self::defaultContactAndLegalContent(), 'published'],
+            'safety-and-misconduct-policy' => [self::defaultSafetyAndMisconductContent(), 'published'],
+        ];
+
+        foreach (self::LEGAL_PAGES as $slug => $meta) {
+            if (in_array($slug, $existingSlugs, true)) {
+                continue;
+            }
+            [$content, $status] = $defaults[$slug];
+            CmsPage::query()->create([
+                'title' => $meta['title'],
+                'slug' => $slug,
+                'content' => $content,
+                'status' => $status,
+                'seo_title' => "{$meta['title']} | Mistri Da",
+                'meta_description' => $meta['meta'],
+                'published_at' => $status === 'published' ? now() : null,
+            ]);
         }
     }
 
@@ -585,6 +697,8 @@ class WebsiteCmsService
         $searchLimit = (int) ($rows['website.search_limit'] ?? 8);
         $searchLimit = max(3, min(12, $searchLimit));
 
+        $business = app(\App\Services\BusinessContactService::class)->get();
+
         return [
             'site_name' => (string) ($rows['website.site_name'] ?? 'Mistri Da'),
             'tagline' => (string) ($rows['website.tagline'] ?? 'Trusted Home Services'),
@@ -639,9 +753,14 @@ class WebsiteCmsService
             'footer_trust_1' => (string) ($rows['website.footer_trust_1'] ?? 'Secure Booking Experience'),
             'footer_trust_2' => (string) ($rows['website.footer_trust_2'] ?? 'Admin-Approved Partners'),
             'footer_trust_3' => (string) ($rows['website.footer_trust_3'] ?? 'Booking Status Updates'),
-            'contact_email' => (string) ($rows['website.contact_email'] ?? ''),
-            'contact_phone' => (string) ($rows['website.contact_phone'] ?? ''),
-            'contact_address' => (string) ($rows['website.contact_address'] ?? ''),
+            'company_name' => $business['business_name'],
+            'contact_email' => $business['email'],
+            'contact_phone' => $business['phone_international'],
+            'contact_address' => $business['full_address'],
+            'contact_pin_code' => $business['pin_code'],
+            'website_url' => $business['website_url'],
+            'grievance_officer_name' => (string) (($rows['website.grievance_officer_name'] ?? '') !== '' ? $rows['website.grievance_officer_name'] : 'Grievance Officer'),
+            'grievance_officer_designation' => (string) ($rows['website.grievance_officer_designation'] ?? ''),
             'facebook_url' => (string) ($rows['website.facebook_url'] ?? ''),
             'facebook_visible' => $bool('website.facebook_visible', true),
             'instagram_url' => (string) ($rows['website.instagram_url'] ?? ''),
@@ -652,7 +771,9 @@ class WebsiteCmsService
             'linkedin_visible' => $bool('website.linkedin_visible', true),
             'x_url' => (string) ($rows['website.x_url'] ?? ''),
             'x_visible' => $bool('website.x_visible', true),
-            'copyright_text' => (string) ($rows['website.copyright_text'] ?? '© Mistri Da. All rights reserved.'),
+            'whatsapp_url' => (string) ($rows['website.whatsapp_url'] ?? ''),
+            'whatsapp_visible' => $bool('website.whatsapp_visible', true),
+            'copyright_text' => (string) ($rows['website.copyright_text'] ?? '© 2027 Mistrida Technologies | All rights reserved.'),
             'timezone' => (string) ($rows['website.timezone'] ?? 'Asia/Kolkata'),
             'locale' => (string) ($rows['website.locale'] ?? 'en'),
             'maintenance_mode' => filter_var($rows['website.maintenance_mode'] ?? '0', FILTER_VALIDATE_BOOLEAN),
@@ -704,7 +825,7 @@ class WebsiteCmsService
     {
         $existing = $this->getWebsiteSettings();
 
-        foreach (['facebook_url', 'instagram_url', 'youtube_url', 'linkedin_url', 'x_url', 'app_promo_download_url'] as $socialField) {
+        foreach (['facebook_url', 'instagram_url', 'youtube_url', 'linkedin_url', 'x_url', 'whatsapp_url', 'app_promo_download_url'] as $socialField) {
             $rawSocial = trim((string) ($data[$socialField] ?? ''));
             if ($rawSocial !== '') {
                 $this->sanitizeUrl($rawSocial);
@@ -783,9 +904,14 @@ class WebsiteCmsService
             'website.footer_trust_1' => trim((string) ($data['footer_trust_1'] ?? $existing['footer_trust_1'])) ?: 'Secure Booking Experience',
             'website.footer_trust_2' => trim((string) ($data['footer_trust_2'] ?? $existing['footer_trust_2'])) ?: 'Admin-Approved Partners',
             'website.footer_trust_3' => trim((string) ($data['footer_trust_3'] ?? $existing['footer_trust_3'])) ?: 'Booking Status Updates',
-            'website.contact_email' => trim((string) ($data['contact_email'] ?? $existing['contact_email'])),
-            'website.contact_phone' => trim((string) ($data['contact_phone'] ?? $existing['contact_phone'])),
-            'website.contact_address' => trim((string) ($data['contact_address'] ?? $existing['contact_address'])),
+            'website.company_name' => trim((string) ($data['company_name'] ?? $existing['company_name'])) ?: 'Mistrida Technologies',
+            'website.contact_email' => trim((string) ($data['contact_email'] ?? $existing['contact_email'])) ?: 'support@mistrida.com',
+            'website.contact_phone' => trim((string) ($data['contact_phone'] ?? $existing['contact_phone'])) ?: '+91 7029737769',
+            'website.contact_address' => trim((string) ($data['contact_address'] ?? $existing['contact_address'])) ?: '2 No. Rathdanga Muchipara Lane, Rathtala Busstand, Ranaghat, Nadia, West Bengal, India – PIN 741201',
+            'website.contact_pin_code' => trim((string) ($data['contact_pin_code'] ?? $existing['contact_pin_code'])),
+            'website.website_url' => trim((string) ($data['website_url'] ?? $existing['website_url'])) ?: 'https://mistrida.com',
+            'website.grievance_officer_name' => trim((string) ($data['grievance_officer_name'] ?? $existing['grievance_officer_name'])),
+            'website.grievance_officer_designation' => trim((string) ($data['grievance_officer_designation'] ?? $existing['grievance_officer_designation'])),
             'website.facebook_url' => trim((string) ($data['facebook_url'] ?? $existing['facebook_url'])),
             'website.facebook_visible' => $boolVal('facebook_visible'),
             'website.instagram_url' => trim((string) ($data['instagram_url'] ?? $existing['instagram_url'])),
@@ -796,6 +922,8 @@ class WebsiteCmsService
             'website.linkedin_visible' => $boolVal('linkedin_visible'),
             'website.x_url' => trim((string) ($data['x_url'] ?? $existing['x_url'])),
             'website.x_visible' => $boolVal('x_visible'),
+            'website.whatsapp_url' => trim((string) ($data['whatsapp_url'] ?? $existing['whatsapp_url'])),
+            'website.whatsapp_visible' => $boolVal('whatsapp_visible'),
             'website.copyright_text' => trim((string) ($data['copyright_text'] ?? $existing['copyright_text'])),
             'website.timezone' => trim((string) ($data['timezone'] ?? $existing['timezone'])),
             'website.locale' => trim((string) ($data['locale'] ?? $existing['locale'])),
@@ -978,7 +1106,8 @@ class WebsiteCmsService
     public static function defaultPrivacyPolicyContent(): string
     {
         return <<<'HTML'
-<p>This Privacy Policy explains how <strong>Mistri Da</strong> collects, uses, stores, and protects information when you use the Mistri Da website, customer portal, Mistri partner portal, or API services. <em>(Pending final business owner legal review before publication.)</em></p>
+<p><strong>Effective Date:</strong> 01 January 2027 &bull; <strong>Last Updated:</strong> 01 January 2027</p>
+<p>This Privacy Policy explains how <strong>{{company_name}}</strong> (operating <strong>Mistri Da</strong> as a proprietorship at {{website_url}}) collects, uses, stores, and protects information when you use the Mistri Da website, customer portal, Mistri partner portal, mobile WebView applications, or API services.</p>
 
 <h2>1. Information We Collect</h2>
 <ul>
@@ -1009,18 +1138,20 @@ class WebsiteCmsService
 <h2>4. Data Storage, Security &amp; Retention</h2>
 <ul>
   <li>Passwords and OTP codes are stored using cryptographic hashes, integration credentials are stored encrypted, and KYC documents and booking/support attachments are stored privately with role- and ownership-based access controls.</li>
-  <li>Account, booking, payment, and audit records are retained as required to operate bookings, handle refunds or disputes, and meet applicable accounting and legal obligations. <em>(Specific retention durations to be confirmed by the business owner.)</em></li>
+  <li>{{company_name}} retains personal information only for as long as reasonably necessary to provide and administer services, maintain user and partner accounts, process bookings and transactions, maintain business and financial records, resolve disputes, protect platform security, and comply with applicable legal obligations.</li>
+  <li>The applicable retention period may vary depending on the nature of the information and the purpose for which it was collected. When information is no longer required, it will be securely deleted, anonymised, or otherwise handled in accordance with applicable legal requirements and legitimate record-retention obligations.</li>
 </ul>
 
 <h2>5. Your Rights &amp; Contact / Grievance Process</h2>
-<p>You may review and manage your saved addresses, bookings, and payment history from your Customer Profile. For data correction, account deletion, privacy inquiries, or grievance requests, please reach out through our <a href="/contact">Contact Us</a> page. <em>[Owner Approval Required: Insert official legal entity name, registered business address, support email/phone, designated Grievance Officer details, data retention periods, and Effective Date before publishing.]</em></p>
+<p>You may review and manage your saved addresses, bookings, and payment history from your Customer Profile, or request data correction or account deletion via our <a href="/contact">Contact Us</a> page. For privacy inquiries or grievances, contact our <strong>Grievance Officer</strong> at <strong>{{company_name}}</strong>: Email <a href="mailto:{{contact_email}}">{{contact_email}}</a>, Phone <a href="tel:{{contact_phone_href}}">{{contact_phone}}</a>, Address: {{contact_address}}.</p>
 HTML;
     }
 
     public static function defaultTermsAndConditionsContent(): string
     {
         return <<<'HTML'
-<p>Welcome to <strong>Mistri Da</strong>. By accessing or using the Mistri Da website, customer portal, Mistri partner portal, or APIs, you agree to these Terms &amp; Conditions. <em>[Owner Approval Required: Insert Effective Date and official legal entity name before publishing.]</em></p>
+<p><strong>Effective Date:</strong> 01 January 2027 &bull; <strong>Last Updated:</strong> 01 January 2027</p>
+<p>Welcome to <strong>Mistri Da</strong>, operated by <strong>{{company_name}}</strong> (a proprietorship having its principal place of business at {{contact_address}}). By accessing or using the Mistri Da website ({{website_url}}), customer portal, Mistri partner portal, mobile WebView applications, or APIs, you agree to these Terms &amp; Conditions.</p>
 
 <h2>1. Platform Role &amp; Acceptance</h2>
 <p>Mistri Da is a customer-choice home and local services marketplace connecting customers with independent, verified service professionals ("Mistris"). By registering, browsing services, or placing a booking, you accept these Terms.</p>
@@ -1061,7 +1192,7 @@ HTML;
 <ul>
   <li>Service charges are based on the selected Mistri's configured service-specific price (or clearly indicated where pricing is set per Mistri) together with any configured inspection fee greater than zero and selected add-ons, recalculated securely on the server at booking confirmation.</li>
   <li>Under <strong>Pay on Service</strong>, no online advance payment is collected; payment is payable after the service is completed and remains marked Pending until genuinely collected and recorded.</li>
-  <li><em>[Owner Approval Required: Confirm whether any inspection fee applies if the customer declines repair work after inspection.]</em></li>
+  <li>Where an inspection fee greater than zero is displayed before booking confirmation, it forms part of the disclosed pricing breakdown; any inspection or visit charge upon post-diagnosis refusal is governed by the service listing and the <a href="/cancellation-and-refund-policy">Cancellation &amp; Refund Policy</a>.</li>
 </ul>
 
 <h2>8. Cancellation, Completion &amp; Disputes</h2>
@@ -1078,11 +1209,13 @@ HTML;
   <li>Mistri Da may suspend or deactivate accounts that violate these Terms or fail verification/security checks.</li>
 </ul>
 
-<h2>10. Limitations, Privacy &amp; Contact</h2>
+<h2>10. Limitations, Warranty, Governing Law &amp; Contact</h2>
 <ul>
   <li>Personal data is handled in accordance with our <a href="/privacy-policy">Privacy Policy</a>.</li>
-  <li><em>[Owner Approval Required: Confirm statutory limitation of liability, governing law/jurisdiction, warranty/guarantee disclaimers, and official contact / grievance officer details.]</em></li>
-  <li>For questions or complaints, please use our <a href="/contact">Contact Us</a> page.</li>
+  <li><strong>Limitation of Liability:</strong> {{company_name}} does not exclude or restrict any liability that cannot legally be excluded under applicable law. Subject to applicable law, the platform is not responsible for indirect, incidental, or consequential losses arising from circumstances beyond its reasonable control. The platform&rsquo;s responsibilities relating to bookings, payments, customer support, and partner coordination are distinct from the actual workmanship and service obligations of independent service providers.</li>
+  <li><strong>Warranty &amp; Guarantee:</strong> No blanket warranty or guarantee is promised for all services. Any service warranty, workmanship guarantee, parts warranty, or repair guarantee is expressly communicated for the particular service where offered, including its applicable conditions and exclusions. Nothing in these Terms removes any consumer rights or statutory protections available under applicable law.</li>
+  <li><strong>Governing Law &amp; Jurisdiction:</strong> These Terms shall be governed by the laws of India. Subject to mandatory statutory jurisdiction and applicable consumer protection laws, courts having competent jurisdiction at Ranaghat, Nadia, West Bengal shall have jurisdiction over disputes arising from these Terms.</li>
+  <li>For questions or complaints, contact <a href="mailto:{{contact_email}}">{{contact_email}}</a>, call <a href="tel:{{contact_phone_href}}">{{contact_phone}}</a>, or visit our <a href="/contact">Contact Us</a> page.</li>
 </ul>
 HTML;
     }
@@ -1090,13 +1223,14 @@ HTML;
     public static function defaultCancellationAndRefundContent(): string
     {
         return <<<'HTML'
-<p>This Cancellation &amp; Refund Policy explains how booking cancellations, Mistri rejections, booking expiries, Pay on Service bookings, and refunds are handled on <strong>Mistri Da</strong>. <em>[Owner Approval Required: Insert Effective Date and confirm pending business rules below before publishing.]</em></p>
+<p><strong>Effective Date:</strong> 01 January 2027 &bull; <strong>Last Updated:</strong> 01 January 2027</p>
+<p>This Cancellation &amp; Refund Policy explains how booking cancellations, Mistri rejections, booking expiries, Pay on Service bookings, online payment refunds, and partner wallet recharges are handled on <strong>Mistri Da</strong>, operated by <strong>{{company_name}}</strong>.</p>
 
 <h2>1. Customer Booking Cancellation</h2>
 <ul>
   <li><strong>Before Service Starts (Pending, Accepted, or Confirmed):</strong> You may cancel an eligible booking through My Bookings with a valid cancellation reason before the job is marked In Progress.</li>
   <li><strong>After Service Starts (In Progress) or Completion:</strong> Self-service cancellation is not available once a Mistri has started or completed the service. Please contact Mistri Da support for assistance.</li>
-  <li><em>[Owner Approval Required: Specify whether any cancellation window cutoff or cancellation fee applies when cancelling after Mistri acceptance.]</em></li>
+  <li>Eligible cancellations submitted prior to work start do not incur an online cancellation penalty under Pay on Service.</li>
 </ul>
 
 <h2>2. Mistri Rejection &amp; Booking Expiry</h2>
@@ -1107,7 +1241,7 @@ HTML;
 
 <h2>3. Customer or Mistri Unavailability</h2>
 <ul>
-  <li><strong>Customer Unavailable at Scheduled Time:</strong> <em>[Owner Approval Required: Define rescheduling, no-show handling, and whether an inspection/visit charge applies if the customer is unavailable at the scheduled slot.]</em></li>
+  <li><strong>Customer Unavailable at Scheduled Time:</strong> If you are unavailable at the scheduled slot, please cancel or coordinate rescheduling before the Mistri begins work. Repeated no-shows may result in booking restrictions.</li>
   <li><strong>Mistri Unavailable or Unable to Complete Service:</strong> If the selected Mistri cannot fulfill or complete the booking, you may report the issue via support to reschedule or select another eligible Mistri.</li>
 </ul>
 
@@ -1118,18 +1252,422 @@ HTML;
 
 <h2>5. Online Payment Refund Handling (When Enabled)</h2>
 <ul>
-  <li>Where an online payment gateway is enabled and a payment has been marked Paid or Partially Refunded, eligible refund requests are submitted for administrative review, approval, and processing against the remaining refundable balance.</li>
-  <li>Approved refunds are processed against the original payment record with a tracked refund reference number. <em>[Owner Approval Required: Confirm standard refund eligibility criteria and expected bank/gateway settlement timeline in business days.]</em></li>
+  <li><strong>Customer Refund Policy:</strong> The default payment method on Mistri Da is <strong>Pay on Service</strong>. Online payment may be available when the Admin enables a supported payment gateway.</li>
+  <li>If a customer makes an online payment for a booking and the service is not provided, or the booking cannot be fulfilled by the platform or assigned service partner, the customer becomes eligible for a refund according to the applicable circumstances.</li>
+  <li>Eligible online payments are refunded through the original payment method wherever supported, with a tracked refund reference number.</li>
+  <li>Refund processing time follows the relevant payment gateway and banking provider's actual processing timeline.</li>
+  <li>Supported refund tracking statuses include <strong>Initiated</strong>, <strong>Processing</strong>, <strong>Completed</strong>, and <strong>Failed</strong> where supported by the gateway.</li>
+  <li><strong>Distinction of Cases:</strong> Service cancellation before work start, unsuccessful/expired booking, completed service, and payment failure are handled separately according to their actual booking and payment status.</li>
 </ul>
 
-<h2>6. Inspection Fee Treatment</h2>
+<h2>6. Partner Wallet Recharge Policy</h2>
 <ul>
-  <li>Where a service configures an inspection fee greater than zero, it is displayed transparently in the checkout breakdown before booking confirmation.</li>
-  <li><em>[Owner Approval Required: Confirm whether the inspection fee is waived, adjusted against the final repair bill, or remains payable if the customer declines repair work after diagnosis.]</em></li>
+  <li><strong>Partner Policy:</strong> Service partners (Mistris) may recharge their wallet before using applicable paid platform services.</li>
+  <li>Partner wallet recharge is <strong>not</strong> covered by the Customer refund policy and is generally <strong>non-refundable</strong>.</li>
+  <li>Duplicate, incorrect, or disputed wallet transactions may be submitted for administrative review and corrected where appropriate after verification.</li>
 </ul>
 
-<h2>7. Disputes, Escalation &amp; Support Contact</h2>
-<p>If you experience a service quality issue, billing discrepancy, or refund concern, please reach out through our <a href="/contact">Contact Us</a> page with your booking number. <em>[Owner Approval Required: Insert official support email, phone number, and Grievance Officer details.]</em></p>
+<h2>7. Inspection Fee Treatment</h2>
+<ul>
+  <li>Where a service configures an inspection fee greater than zero, it is displayed transparently in the checkout breakdown before booking confirmation and applies to diagnostic visits as disclosed at checkout.</li>
+</ul>
+
+<h2>8. Disputes, Escalation &amp; Support Contact</h2>
+<p>If you experience a service quality issue, delayed refund, or billing discrepancy, please contact <strong>{{company_name}}</strong> through our <a href="/contact">Contact Us</a> page, email <a href="mailto:{{contact_email}}">{{contact_email}}</a>, or call <a href="tel:{{contact_phone_href}}">{{contact_phone}}</a> with your booking or transaction reference.</p>
 HTML;
+    }
+
+    /**
+     * Resolve centralized company contact tokens in CMS/legal HTML at render time.
+     */
+    public function resolveCompanyTokens(string $html): string
+    {
+        $business = app(\App\Services\BusinessContactService::class)->get();
+        $ws = $this->getWebsiteSettings();
+        $companyName = e($business['business_name']);
+        $email = e($business['email']);
+        $phone = e($business['phone_international']);
+        $phoneHref = e(preg_replace('/[^+\d]/', '', $business['phone_international']) ?: '+917029737769');
+        $address = e($business['full_address']);
+        $pin = trim($business['pin_code']);
+        $pinLine = ($pin !== '' && ! str_contains($address, $pin)) ? ' – PIN '.e($pin) : '';
+        $websiteUrl = e($business['website_url']);
+        $officerName = trim((string) ($ws['grievance_officer_name'] ?? ''));
+        $officerDesig = trim((string) ($ws['grievance_officer_designation'] ?? ''));
+        $officerLine = $officerName !== ''
+            ? e($officerName).($officerDesig !== '' ? ' ('.e($officerDesig).')' : '')
+            : 'Grievance Officer, '.$companyName;
+
+        return strtr($html, [
+            '{{company_name}}' => $companyName,
+            '{{contact_email}}' => $email,
+            '{{contact_phone}}' => $phone,
+            '{{contact_phone_href}}' => $phoneHref,
+            '{{contact_address}}' => $address,
+            '{{contact_pin_line}}' => $pinLine,
+            '{{website_url}}' => $websiteUrl,
+            '{{grievance_officer_line}}' => $officerLine,
+        ]);
+    }
+
+    public static function defaultPaymentPolicyContent(): string
+    {
+        return <<<'HTML'
+<p><strong>Effective Date:</strong> 01 January 2027 &bull; <strong>Last Updated:</strong> 01 January 2027</p>
+<p>This Payment Policy explains accepted payment methods, Pay on Service, Admin-enabled online payment gateways, transaction verification, and dispute handling on <strong>Mistri Da</strong>, operated by <strong>{{company_name}}</strong> (a proprietorship).</p>
+<h2>1. Default Payment Method: Pay on Service</h2>
+<ul>
+  <li><strong>Pay on Service</strong> is the default payment method on Mistri Da. No online advance payment is collected unless an online payment gateway is explicitly enabled by the Admin.</li>
+  <li>For Pay on Service bookings, payment is settled directly after service completion and recorded in your booking payment history.</li>
+</ul>
+<h2>2. Online Payment Availability</h2>
+<ul>
+  <li>Online payment is available only when the Admin enables and configures a supported payment gateway (such as Razorpay, PhonePe, or Cashfree) for bookings, subscriptions, or partner wallet recharges.</li>
+  <li>All online payments undergo server-side verification and webhook validation before being marked Paid.</li>
+</ul>
+<h2>3. Failed &amp; Duplicate Transactions</h2>
+<ul>
+  <li>If a payment fails or is cancelled at the gateway, your booking or subscription is not activated as paid.</li>
+  <li>In case of duplicate debits or gateway settlement delays, contact <a href="mailto:{{contact_email}}">{{contact_email}}</a> or <a href="tel:{{contact_phone_href}}">{{contact_phone}}</a> with your payment reference ID for verification.</li>
+</ul>
+<h2>4. Refunds &amp; Contact</h2>
+<p>Eligible customer refunds follow our <a href="/cancellation-and-refund-policy">Cancellation &amp; Refund Policy</a> and are processed to the original payment method according to the payment gateway and bank timeline.</p>
+HTML;
+    }
+
+    public static function defaultServiceDeliveryPolicyContent(): string
+    {
+        return <<<'HTML'
+<p><strong>Effective Date:</strong> 01 January 2027 &bull; <strong>Last Updated:</strong> 01 January 2027</p>
+<p>This Service Delivery Policy outlines how home and local services are scheduled, assigned, delivered, and verified on <strong>Mistri Da</strong> ({{company_name}}).</p>
+<h2>1. Booking Placement &amp; Partner Assignment</h2>
+<ul>
+  <li>Customers choose an eligible verified Mistri for their service area and preferred date/time slot.</li>
+  <li>The selected Mistri must explicitly accept the booking within the configured response window (60 minutes).</li>
+</ul>
+<h2>2. Service Visit &amp; Customer Availability</h2>
+<ul>
+  <li>Customers must provide accurate service address details, GPS pin/area, and remain reachable during the scheduled slot.</li>
+  <li>Partners track journey start, arrival, work start, and completion verification via OTP where enabled.</li>
+</ul>
+<h2>3. Inspection &amp; Diagnostic Fees</h2>
+<ul>
+  <li>Any applicable inspection, visit, or diagnostic fee must be clearly disclosed to the customer before the booking or inspection is confirmed. Where such a fee is applicable, the customer is informed of the amount and relevant conditions in advance.</li>
+  <li>If no inspection fee has been disclosed and accepted before the service visit, no separate inspection fee will be charged solely because the customer decides not to proceed with the proposed repair or service.</li>
+  <li>Any applicable charges must be consistent with the booking details and information communicated to the customer.</li>
+</ul>
+<h2>4. Delays, Rescheduling &amp; Unsuccessful Visits</h2>
+<ul>
+  <li>If a booking expires, is rejected, or cannot be completed, customers are notified and may select another eligible Mistri or contact support at <a href="mailto:{{contact_email}}">{{contact_email}}</a>.</li>
+</ul>
+HTML;
+    }
+
+    public static function defaultPartnerTermsContent(): string
+    {
+        return <<<'HTML'
+<p><strong>Effective Date:</strong> 01 January 2027 &bull; <strong>Last Updated:</strong> 01 January 2027</p>
+<p>These Partner Terms &amp; Conditions govern independent service professionals (&ldquo;Mistris&rdquo; / &ldquo;Partners&rdquo;) registered on <strong>Mistri Da</strong>, operated by <strong>{{company_name}}</strong> (a proprietorship).</p>
+<h2>1. Registration, KYC &amp; Verification</h2>
+<ul>
+  <li>Partners must submit accurate identity, address, bank, skill, and service-area details for Admin verification before receiving bookings.</li>
+</ul>
+<h2>2. Booking Acceptance &amp; Professional Conduct</h2>
+<ul>
+  <li>Partners must honor accepted bookings, arrive on time, maintain respectful customer safety standards, and perform services diligently.</li>
+</ul>
+<h2>3. Platform Fees &amp; Wallet Recharge</h2>
+<ul>
+  <li>Applicable platform commissions and wallet deductions are governed by configured commission rules.</li>
+  <li>Partner wallet recharges are generally non-refundable and are not covered by the Customer refund policy. Disputed or duplicate transactions may be reviewed by Admin.</li>
+</ul>
+<h2>4. Suspension &amp; Dispute Resolution</h2>
+<p>Violations of safety, pricing integrity, or platform policies may result in suspension or deactivation. For partner support, contact <a href="mailto:{{contact_email}}">{{contact_email}}</a> or <a href="tel:{{contact_phone_href}}">{{contact_phone}}</a>.</p>
+HTML;
+    }
+
+    public static function defaultUserAgreementContent(): string
+    {
+        return <<<'HTML'
+<p><strong>Effective Date:</strong> 01 January 2027 &bull; <strong>Last Updated:</strong> 01 January 2027</p>
+<p>This User Agreement governs customer account usage, booking obligations, and platform conduct on <strong>Mistri Da</strong> ({{company_name}}).</p>
+<h2>1. Account Responsibility</h2>
+<ul>
+  <li>Customers are responsible for maintaining the confidentiality of their login credentials, OTPs, and booking verification codes.</li>
+</ul>
+<h2>2. Booking &amp; Payment Obligations</h2>
+<ul>
+  <li>Customers agree to provide accurate location/address details, cooperate during scheduled visits, and pay applicable charges for completed services.</li>
+</ul>
+<h2>3. Acceptable Use</h2>
+<p>Misuse of the platform, fraudulent bookings, or abusive behavior toward service partners or support staff is strictly prohibited. Questions may be sent to <a href="mailto:{{contact_email}}">{{contact_email}}</a>.</p>
+HTML;
+    }
+
+    public static function defaultDisclaimerContent(): string
+    {
+        return <<<'HTML'
+<p><strong>Effective Date:</strong> 01 January 2027 &bull; <strong>Last Updated:</strong> 01 January 2027</p>
+<p>This Disclaimer applies to the <strong>Mistri Da</strong> website, mobile WebView applications, and related services operated by <strong>{{company_name}}</strong> ({{website_url}}).</p>
+<h2>1. Marketplace Role</h2>
+<ul>
+  <li>Mistri Da operates as a technology marketplace connecting customers with independent local service professionals (&ldquo;Mistris&rdquo;).</li>
+</ul>
+<h2>2. Service &amp; Liability Limitations</h2>
+<ul>
+  <li>While Mistri Da verifies partner onboarding documents and facilitates booking workflows, actual repair/service execution is performed by the selected independent Mistri.</li>
+  <li>To the maximum extent permitted by applicable law, {{company_name}} is not liable for indirect or consequential damages arising from third-party service execution.</li>
+</ul>
+<h2>3. Contact</h2>
+<p>For clarifications, contact <a href="mailto:{{contact_email}}">{{contact_email}}</a> or visit <a href="/contact">Contact Us</a>.</p>
+HTML;
+    }
+
+    public static function defaultCookiePolicyContent(): string
+    {
+        return <<<'HTML'
+<p><strong>Effective Date:</strong> 01 January 2027 &bull; <strong>Last Updated:</strong> 01 January 2027</p>
+<p>This Cookie Policy explains how <strong>Mistri Da</strong> ({{company_name}}) uses cookies and browser storage across {{website_url}} and our mobile WebView experience.</p>
+<h2>1. Essential Cookies</h2>
+<ul>
+  <li>We use strictly necessary session and CSRF security cookies to keep you signed in, protect form submissions, and preserve your selected service location.</li>
+</ul>
+<h2>2. Preference &amp; WebView Storage</h2>
+<ul>
+  <li>Selected city/service-area preferences may be stored in session/cookies to filter eligible local Mistris accurately.</li>
+</ul>
+<h2>3. Managing Cookies</h2>
+<p>You can clear or restrict cookies in your browser or Android app settings; disabling essential cookies may prevent login and booking checkout from functioning properly.</p>
+HTML;
+    }
+
+    public static function defaultGrievanceRedressalContent(): string
+    {
+        return <<<'HTML'
+<p><strong>Effective Date:</strong> 01 January 2027 &bull; <strong>Last Updated:</strong> 01 January 2027</p>
+<p><strong>{{company_name}}</strong> (a proprietorship operating Mistri Da) is committed to resolving customer and partner grievances promptly and transparently.</p>
+<h2>1. Official Company &amp; Grievance Contact</h2>
+<ul>
+  <li><strong>Designation:</strong> Grievance Officer</li>
+  <li><strong>Organisation:</strong> {{company_name}}</li>
+  <li><strong>Address:</strong> {{contact_address}}{{contact_pin_line}}</li>
+  <li><strong>Support Email:</strong> <a href="mailto:{{contact_email}}">{{contact_email}}</a></li>
+  <li><strong>Support Phone:</strong> <a href="tel:{{contact_phone_href}}">{{contact_phone}}</a></li>
+</ul>
+<h2>2. How to Submit &amp; Track a Complaint</h2>
+<ul>
+  <li>Submit your complaint via the <a href="/contact">Contact Us</a> page or email <a href="mailto:{{contact_email}}">{{contact_email}}</a> with your Booking ID, registered mobile number, and issue summary.</li>
+  <li>Registered users can also track support tickets and booking history through their account dashboard.</li>
+</ul>
+<h2>3. Escalation</h2>
+<p>If a ticket remains unresolved, reply with your reference number and mark the subject as &ldquo;Escalation&rdquo; for senior administrative review.</p>
+HTML;
+    }
+
+    public static function defaultContactAndLegalContent(): string
+    {
+        return <<<'HTML'
+<p><strong>Effective Date:</strong> 01 January 2027 &bull; <strong>Last Updated:</strong> 01 January 2027</p>
+<p>Official corporate and support contact information for <strong>Mistri Da</strong>, operated by <strong>{{company_name}}</strong> (proprietorship).</p>
+<h2>1. Company Identity</h2>
+<ul>
+  <li><strong>Legal / Company Name:</strong> {{company_name}}</li>
+  <li><strong>Platform Brand:</strong> Mistri Da</li>
+  <li><strong>Official Website:</strong> <a href="{{website_url}}">{{website_url}}</a></li>
+</ul>
+<h2>2. Registered Address &amp; Support Channels</h2>
+<ul>
+  <li><strong>Address:</strong> {{contact_address}}{{contact_pin_line}}</li>
+  <li><strong>Email:</strong> <a href="mailto:{{contact_email}}">{{contact_email}}</a></li>
+  <li><strong>Phone:</strong> <a href="tel:{{contact_phone_href}}">{{contact_phone}}</a></li>
+</ul>
+<h2>3. Legal Policies Directory</h2>
+<p>All Mistri Da policies—including our <a href="/privacy-policy">Privacy Policy</a>, <a href="/terms-and-conditions">Terms &amp; Conditions</a>, <a href="/cancellation-and-refund-policy">Cancellation &amp; Refund Policy</a>, <a href="/payment-policy">Payment Policy</a>, <a href="/grievance-redressal-policy">Grievance Redressal Policy</a>, and <a href="/safety-and-misconduct-policy">Safety, Misconduct, Harassment &amp; Personal Responsibility Policy</a>—are published in the Legal &amp; Policies section.</p>
+HTML;
+    }
+
+    public static function defaultSafetyAndMisconductContent(): string
+    {
+        return <<<'HTML'
+<p><strong>Effective Date:</strong> 01 January 2027 &bull; <strong>Last Updated:</strong> 01 January 2027</p>
+
+<h2>1. Purpose and Scope</h2>
+<p>{{company_name}} is committed to maintaining a respectful, safe, and professional environment for customers, service partners, and other platform users.</p>
+<p>This policy applies to all customers, service partners, and individuals interacting through the Mistrida platform, including during booking, service visits, communications, and payment-related interactions.</p>
+
+<h2>2. Expected Behaviour</h2>
+<p>Both customers and service partners must:</p>
+<ul>
+  <li>Treat each other respectfully and professionally.</li>
+  <li>Avoid abusive, insulting, threatening, or intimidating language.</li>
+  <li>Respect personal boundaries, privacy, and property.</li>
+  <li>Avoid discrimination, harassment, or unwanted physical contact.</li>
+  <li>Follow applicable laws and reasonable safety instructions.</li>
+  <li>Communicate honestly regarding service requirements, charges, and completion.</li>
+</ul>
+
+<h2>3. Prohibited Conduct</h2>
+<p>The following conduct is strictly prohibited:</p>
+<ul>
+  <li>Verbal abuse, threats, intimidation, or harassment.</li>
+  <li>Sexual harassment, inappropriate advances, or unwanted physical contact.</li>
+  <li>Physical assault or attempts to cause physical harm.</li>
+  <li>Theft, fraud, extortion, or intentional property damage.</li>
+  <li>Entering restricted areas or using another person&rsquo;s property without permission.</li>
+  <li>Demanding additional money through threats or coercion.</li>
+  <li>Sharing another person&rsquo;s private information, photographs, or recordings without lawful permission.</li>
+  <li>Any unlawful, abusive, discriminatory, or dangerous behaviour.</li>
+</ul>
+<p>These restrictions apply equally to customers and service partners.</p>
+
+<h2>4. Individual Responsibility and Liability</h2>
+<p>Each customer and service partner is individually responsible for their own conduct, decisions, communications, and actions.</p>
+<p>A person who commits misconduct, causes physical injury, damages property, engages in harassment, commits fraud, or violates applicable law may be held personally responsible under applicable law.</p>
+<p>{{company_name}} operates as a technology-enabled service facilitation platform. Unless expressly agreed otherwise or required by applicable law, the platform does not automatically assume responsibility for the independent personal conduct, unlawful acts, or misconduct of customers or service partners.</p>
+<p>Nothing in this policy excludes or limits any liability, statutory obligation, or consumer right that cannot legally be excluded or limited under applicable Indian law.</p>
+
+<h2>5. Property Damage, Injury and Personal Safety</h2>
+<p>Customers and service partners must exercise reasonable care to avoid injury or damage to another person&rsquo;s property.</p>
+<p>Any individual who causes damage, injury, or loss through their own unlawful conduct, negligence, or intentional actions may be responsible for the consequences under applicable law.</p>
+<p>Affected individuals should preserve relevant evidence and contact appropriate emergency services or law enforcement authorities where necessary.</p>
+
+<h2>6. Reporting Misconduct</h2>
+<p>Any customer or service partner who experiences or witnesses misconduct may report the incident through:</p>
+<ul>
+  <li><strong>Email:</strong> <a href="mailto:{{contact_email}}">{{contact_email}}</a></li>
+  <li><strong>Phone:</strong> <a href="tel:{{contact_phone_href}}">{{contact_phone}}</a></li>
+</ul>
+<p>Reports should include relevant booking details, a description of the incident, and supporting evidence where available. {{company_name}} may review complaints, request additional information, and take reasonable platform-level action based on the available information.</p>
+
+<h2>7. Platform Safety and Enforcement Actions</h2>
+<p>Depending on the nature and seriousness of a reported incident, {{company_name}} may:</p>
+<ul>
+  <li>Issue warnings.</li>
+  <li>Temporarily suspend an account.</li>
+  <li>Restrict booking or service access.</li>
+  <li>Suspend or terminate a service partner&rsquo;s platform access.</li>
+  <li>Cancel or restrict a booking where reasonably necessary for safety.</li>
+  <li>Preserve relevant records as permitted by applicable law.</li>
+  <li>Cooperate with lawful requests from competent authorities.</li>
+</ul>
+<p>Platform action does not replace any legal remedy available to an affected person.</p>
+
+<h2>8. Emergency Situations</h2>
+<p>In situations involving immediate danger, physical violence, threats, or serious criminal conduct, affected individuals should prioritise their safety and contact the appropriate emergency services or law enforcement authorities without waiting for a response from {{company_name}}.</p>
+
+<h2>9. No Waiver of Legal Rights</h2>
+<p>Nothing in this policy is intended to waive, remove, or restrict any legal rights, consumer protections, or statutory remedies available to customers, service partners, or other affected individuals under applicable law.</p>
+
+<h2>10. Contact Information</h2>
+<ul>
+  <li><strong>Organisation:</strong> {{company_name}}</li>
+  <li><strong>Phone:</strong> <a href="tel:{{contact_phone_href}}">{{contact_phone}}</a></li>
+  <li><strong>Email:</strong> <a href="mailto:{{contact_email}}">{{contact_email}}</a></li>
+  <li><strong>Address:</strong> {{contact_address}}{{contact_pin_line}}</li>
+  <li><strong>Website:</strong> <a href="{{website_url}}">{{website_url}}</a></li>
+</ul>
+HTML;
+    }
+
+    public const SOCIAL_PLATFORMS = [
+        'facebook' => ['name' => 'Facebook', 'order' => 1],
+        'instagram' => ['name' => 'Instagram', 'order' => 2],
+        'youtube' => ['name' => 'YouTube', 'order' => 3],
+        'linkedin' => ['name' => 'LinkedIn', 'order' => 4],
+        'x' => ['name' => 'X (Twitter)', 'order' => 5],
+        'whatsapp' => ['name' => 'WhatsApp', 'order' => 6],
+    ];
+
+    /**
+     * @return array<string, array{platform: string, name: string, url: string, enabled: bool}>
+     */
+    public function getSocialMediaSettings(): array
+    {
+        $ws = $this->getWebsiteSettings();
+        $result = [];
+
+        foreach (self::SOCIAL_PLATFORMS as $platform => $meta) {
+            $result[$platform] = [
+                'platform' => $platform,
+                'name' => $meta['name'],
+                'url' => trim((string) ($ws["{$platform}_url"] ?? '')),
+                'enabled' => (bool) ($ws["{$platform}_visible"] ?? true),
+            ];
+        }
+
+        return $result;
+    }
+
+    /**
+     * @return array<int, array{platform: string, name: string, url: string, order: int}>
+     */
+    public function getActiveSocialLinks(?string $placement = null): array
+    {
+        $ws = $this->getWebsiteSettings();
+        $items = [];
+
+        foreach (self::SOCIAL_PLATFORMS as $platform => $meta) {
+            $globalEnabled = (bool) ($ws["{$platform}_visible"] ?? true);
+            $isEnabled = $placement === 'footer'
+                ? ($platform === 'whatsapp' ? $globalEnabled : (bool) ($ws["footer_{$platform}_visible"] ?? true))
+                : $globalEnabled;
+
+            $url = trim((string) ($ws["{$platform}_url"] ?? ''));
+            $isValidUrl = $url !== ''
+                && preg_match('/^https?:\/\//i', $url) === 1
+                && filter_var($url, FILTER_VALIDATE_URL) !== false;
+
+            if (! $isEnabled || ! $isValidUrl) {
+                continue;
+            }
+
+            $items[] = [
+                'platform' => $platform,
+                'name' => $meta['name'],
+                'url' => $url,
+                'icon_visible' => $platform === 'whatsapp' ? true : (bool) ($ws["footer_{$platform}_icon_visible"] ?? true),
+                'order' => (int) ($ws["footer_{$platform}_order"] ?? $meta['order']),
+            ];
+        }
+
+        usort($items, static fn (array $a, array $b): int => $a['order'] <=> $b['order']);
+
+        return $items;
+    }
+
+    /**
+     * @param  array<string, array{url?: string|null, enabled?: bool}>  $platforms
+     */
+    public function saveSocialMediaSettings(array $platforms, User $actor): void
+    {
+        $pairs = [];
+
+        foreach (array_keys(self::SOCIAL_PLATFORMS) as $platform) {
+            $input = $platforms[$platform] ?? [];
+            $rawUrl = trim((string) ($input['url'] ?? ''));
+            if ($rawUrl !== '') {
+                $this->sanitizeUrl($rawUrl);
+            }
+
+            $enabled = ! empty($input['enabled']) ? '1' : '0';
+            $pairs["website.{$platform}_url"] = $rawUrl;
+            $pairs["website.{$platform}_visible"] = $enabled;
+            if ($platform !== 'whatsapp') {
+                $pairs["website.footer_{$platform}_visible"] = $enabled;
+            }
+        }
+
+        DB::transaction(function () use ($pairs): void {
+            foreach ($pairs as $key => $value) {
+                SystemSetting::query()->updateOrCreate(
+                    ['group' => 'website', 'key' => $key],
+                    ['value' => $value, 'is_public' => true]
+                );
+            }
+        });
+
+        $this->activityLogger->log('cms.social_media.updated', 'Updated global social media links and visibility.', $actor, null, [
+            'platforms' => array_keys(self::SOCIAL_PLATFORMS),
+        ]);
     }
 }

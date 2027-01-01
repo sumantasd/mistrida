@@ -61,8 +61,11 @@
                     <span class="rounded bg-[#FF6B00] px-1.5 py-0.5 text-[9px] font-extrabold uppercase tracking-wider text-white shrink-0">Partner</span>
                 </div>
 
+                @php
+                    $partnerSupportEmailHref = app(\App\Services\BusinessContactService::class)->get()['email_href'];
+                @endphp
                 <div class="flex items-center gap-1.5 shrink-0">
-                    <a href="mailto:support@mistrida.com" class="w-11 h-11 min-w-[44px] min-h-[44px] inline-flex items-center justify-center rounded-xl bg-white/10 text-white hover:bg-white/20" aria-label="Partner Help">
+                    <a href="{{ $partnerSupportEmailHref }}" class="w-11 h-11 min-w-[44px] min-h-[44px] inline-flex items-center justify-center rounded-xl bg-white/10 text-white hover:bg-white/20" aria-label="Partner Help">
                         <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M9.879 7.519c1.171-1.025 3.071-1.025 4.242 0 1.172 1.025 1.172 2.687 0 3.712-.203.179-.43.326-.67.442-.745.361-1.45.999-1.45 1.827v.75M21 12a9 9 0 11-18 0 9 9 0 0118 0zm-9 5.25h.008v.008H12v-.008z"/></svg>
                     </a>
                     @if (! request()->routeIs('partner.register'))
@@ -106,7 +109,7 @@
                     ['label' => 'Partner Home', 'href' => route('partner.landing'), 'active' => request()->routeIs('partner.landing'), 'icon' => 'M3 12l2-2m0 0l7-7 7 7M5 10v10a1 1 0 001 1h3m10-11l2 2m-2-2v10a1 1 0 01-1 1h-3m-6 0a1 1 0 001-1v-4a1 1 0 011-1h2a1 1 0 011 1v4a1 1 0 001 1m-6 0h6'],
                     ['label' => 'Partner Login', 'href' => route('partner.login'), 'active' => request()->routeIs('partner.login'), 'icon' => 'M11 16l-4-4m0 0l4-4m-4 4h14m-5 4v1a3 3 0 01-3 3H6a3 3 0 01-3-3V7a3 3 0 013-3h7a3 3 0 013 3v1'],
                     ['label' => 'Register as a Partner', 'href' => route('partner.register'), 'active' => request()->routeIs('partner.register'), 'icon' => 'M18 9v3m0 0v3m0-3h3m-3 0h-3m-2-5a4 4 0 11-8 0 4 4 0 018 0zM3 20a6 6 0 0112 0v1H3v-1z'],
-                    ['label' => 'Partner Support', 'href' => 'mailto:support@mistrida.com', 'active' => false, 'icon' => 'M18.364 5.636a9 9 0 11-12.728 0M12 9v4m0 4h.01'],
+                    ['label' => 'Partner Support', 'href' => $partnerSupportEmailHref, 'active' => false, 'icon' => 'M18.364 5.636a9 9 0 11-12.728 0M12 9v4m0 4h.01'],
                 ] as $gItem)
                     <a href="{{ $gItem['href'] }}"
                        class="flex items-center justify-between px-3.5 py-2.5 rounded-xl text-xs font-bold transition {{ $gItem['active'] ? 'bg-[#FFF1E6] text-[#FF6B00]' : 'text-[#082B46] hover:bg-[#F5F8FC]' }}">
@@ -159,7 +162,7 @@
     {{-- Minimal Partner Footer --}}
     <footer class="bg-white border-t border-slate-200/80 text-slate-600 pb-20 md:pb-0">
         <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-5 flex flex-col sm:flex-row items-center justify-between gap-2 text-xs">
-            <a href="mailto:support@mistrida.com" class="inline-flex items-center gap-1.5 font-bold text-[#082B46] hover:text-[#FF6B00] transition">
+            <a href="{{ $partnerSupportEmailHref }}" class="inline-flex items-center gap-1.5 font-bold text-[#082B46] hover:text-[#FF6B00] transition">
                 <svg class="w-4 h-4 text-[#FF6B00]" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M18.364 5.636a9 9 0 11-12.728 0M12 9v4m0 4h.01"/></svg>
                 <span>Partner Help Centre</span>
             </a>

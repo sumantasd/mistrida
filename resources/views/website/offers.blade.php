@@ -12,7 +12,7 @@
     {{-- Section A: Hero --}}
     <section class="bg-[#0A2540] text-white">
         <div class="max-w-[1280px] mx-auto px-4 sm:px-6 lg:px-8 py-10 sm:py-12 space-y-4">
-            <nav class="text-xs text-white/75 flex items-center gap-1.5" aria-label="Breadcrumb">
+            <nav class="hidden lg:flex text-xs text-white/75 items-center gap-1.5" aria-label="Breadcrumb">
                 <a href="{{ route('website.home') }}" class="hover:text-[#FF6B00] transition">Home</a>
                 <span>/</span>
                 <span class="text-white font-semibold">Offers</span>

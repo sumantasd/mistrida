@@ -346,7 +346,7 @@ class Phase2WebsiteCmsTest extends TestCase
         $this->get('/contact')->assertOk();
         $this->get('/login')->assertOk();
         $this->get('/register')->assertOk();
-        $this->get('/admin/login')->assertOk();
+        $this->get('/md-control-center/login')->assertOk();
 
         // Verify no duplicate route names
         $names = [];

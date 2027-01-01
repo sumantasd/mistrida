@@ -45,7 +45,7 @@ class AdminPanelUiAuditTest extends TestCase
         $customer = $this->makeUser('customer', '00002');
 
         $adminUrls = [
-            '/admin',
+            '/md-control-center',
             '/admin/customers',
             '/admin/mistris',
             '/admin/mistris?verification=pending&view=applications',
@@ -128,7 +128,7 @@ class AdminPanelUiAuditTest extends TestCase
 
         // Restricted staff sees Bookings in sidebar, not Maintenance & Backup or Roles
         $this->actingAs($staffBookingsOnly, 'web')
-            ->get('/admin')
+            ->get('/md-control-center')
             ->assertOk()
             ->assertSee('Bookings')
             ->assertDontSee('Maintenance &amp; Backup', false)

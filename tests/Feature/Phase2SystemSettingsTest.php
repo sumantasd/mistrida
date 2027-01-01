@@ -43,7 +43,7 @@ class Phase2SystemSettingsTest extends TestCase
         $adminWithoutPerm = $this->makeUser('admin', '00001');
         $staff = $this->makeUser('staff', '00002');
 
-        $this->get('/admin/settings')->assertRedirect('/admin/login');
+        $this->get('/admin/settings')->assertRedirect('/md-control-center/login');
 
         foreach ([$adminWithoutPerm, $staff] as $user) {
             $this->actingAs($user, 'web')->get('/admin/settings')->assertForbidden();

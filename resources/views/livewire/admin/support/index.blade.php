@@ -39,6 +39,7 @@
         <div class="flex flex-wrap gap-2">
             @foreach ([
                 'all' => 'All Tickets',
+                'safety' => 'Safety & Complaints',
                 'open' => 'Open Tickets',
                 'assigned_to_me' => 'Assigned to Me',
                 'escalated' => 'Escalated',
@@ -64,7 +65,7 @@
         <div class="bg-white rounded-2xl border border-slate-200 p-4 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-3 items-end">
             <div class="lg:col-span-2">
                 <label class="block text-[11px] font-medium text-slate-600 mb-1">Search</label>
-                <input type="text" wire:model.live.debounce.300ms="search" placeholder="Ticket #, subject, user, phone, booking..." class="w-full rounded-lg border-slate-300 text-xs" />
+                <input type="text" wire:model.live.debounce.300ms="search" placeholder="Ticket / Complaint #, subject, user, phone, booking..." class="w-full rounded-lg border-slate-300 text-xs" />
             </div>
             <div>
                 <label class="block text-[11px] font-medium text-slate-600 mb-1">Priority</label>

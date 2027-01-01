@@ -104,16 +104,49 @@
                         </div>
                     </div>
 
-                    <div class="space-y-2 border-t border-slate-100 pt-3">
-                        <label class="block font-medium text-slate-600">Status</label>
-                        <select wire:model="newStatus" class="w-full rounded-lg border-slate-300 text-xs">
-                            @foreach (\App\Services\Admin\SupportManagementService::STATUSES as $st)
-                                <option value="{{ $st }}">{{ ucwords(str_replace('_', ' ', $st)) }}</option>
-                            @endforeach
-                        </select>
-                        <input type="text" wire:model="resolutionNote" placeholder="Resolution / status note (optional)" class="w-full rounded-lg border-slate-300 text-xs" />
-                        <button type="button" wire:click="updateStatus" class="w-full rounded-lg bg-emerald-600 text-white px-3 py-1.5 font-semibold cursor-pointer">Update Status</button>
-                    </div>
+                    @if ($ticket->is_safety_complaint)
+                        <div class="space-y-2 border-t border-slate-100 pt-3">
+                            <div class="rounded-lg bg-rose-50 border border-rose-200 p-2.5 space-y-1">
+                                <p class="font-bold text-rose-800">Safety Complaint: {{ $ticket->complaint_code }}</p>
+                                <p class="text-slate-700">Complainant: <span class="font-semibold">{{ $ticket->user?->name }}</span> ({{ ucfirst($ticket->user_type) }})</p>
+                                @if ($ticket->reportedUser)
+                                    <p class="text-slate-700">Reported Party: <span class="font-semibold">{{ $ticket->reportedUser->name }}</span> ({{ ucfirst((string) $ticket->reported_user_type) }} &bull; {{ $ticket->reportedUser->status?->value }})</p>
+                                @endif
+                            </div>
+
+                            <label class="block font-medium text-slate-600">Safety Complaint Status</label>
+                            <select wire:model="newSafetyStatus" class="w-full rounded-lg border-slate-300 text-xs">
+                                @foreach (\App\Services\Admin\SupportManagementService::SAFETY_STATUSES as $stKey => $stLabel)
+                                    <option value="{{ $stKey }}">{{ $stLabel }}</option>
+                                @endforeach
+                            </select>
+                            <input type="text" wire:model="resolutionNote" placeholder="Resolution remarks (visible to complainant)" class="w-full rounded-lg border-slate-300 text-xs" />
+                            <button type="button" wire:click="updateSafetyStatus" class="w-full rounded-lg bg-emerald-600 text-white px-3 py-1.5 font-semibold cursor-pointer">Update Safety Status</button>
+
+                            @if ($ticket->reportedUser)
+                                <div class="border-t border-slate-100 pt-3 space-y-2">
+                                    <label class="block font-medium text-rose-700">Account Action (Reported Party)</label>
+                                    <select wire:model="enforcementAction" class="w-full rounded-lg border-slate-300 text-xs">
+                                        <option value="warning">Issue Conduct Warning</option>
+                                        <option value="suspend">Suspend Account &amp; Revoke Tokens</option>
+                                    </select>
+                                    <input type="text" wire:model="enforcementReason" placeholder="Reason for warning / suspension" class="w-full rounded-lg border-slate-300 text-xs" />
+                                    <button type="button" wire:click="applySafetyEnforcement" class="w-full rounded-lg bg-rose-700 text-white px-3 py-1.5 font-semibold cursor-pointer">Record Action</button>
+                                </div>
+                            @endif
+                        </div>
+                    @else
+                        <div class="space-y-2 border-t border-slate-100 pt-3">
+                            <label class="block font-medium text-slate-600">Status</label>
+                            <select wire:model="newStatus" class="w-full rounded-lg border-slate-300 text-xs">
+                                @foreach (\App\Services\Admin\SupportManagementService::STATUSES as $st)
+                                    <option value="{{ $st }}">{{ ucwords(str_replace('_', ' ', $st)) }}</option>
+                                @endforeach
+                            </select>
+                            <input type="text" wire:model="resolutionNote" placeholder="Resolution / status note (optional)" class="w-full rounded-lg border-slate-300 text-xs" />
+                            <button type="button" wire:click="updateStatus" class="w-full rounded-lg bg-emerald-600 text-white px-3 py-1.5 font-semibold cursor-pointer">Update Status</button>
+                        </div>
+                    @endif
                 @endcan
 
                 @if (auth()->user()?->can('support.escalate') || auth()->user()?->can('support.manage'))

@@ -33,9 +33,9 @@ class Phase25ManagementTest extends TestCase
 
     public function test_unauthorized_users_cannot_access_customer_mistri_or_kyc_routes(): void
     {
-        $this->get('/admin/customers')->assertRedirect('/admin/login');
-        $this->get('/admin/mistris')->assertRedirect('/admin/login');
-        $this->get('/admin/kyc')->assertRedirect('/admin/login');
+        $this->get('/admin/customers')->assertRedirect('/md-control-center/login');
+        $this->get('/admin/mistris')->assertRedirect('/md-control-center/login');
+        $this->get('/admin/kyc')->assertRedirect('/md-control-center/login');
 
         $customer = $this->createCustomer('Cust One', '+919800010001');
         $this->actingAs($customer, 'web')->get('/admin/customers')->assertForbidden();

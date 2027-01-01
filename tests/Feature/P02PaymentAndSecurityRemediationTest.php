@@ -390,7 +390,7 @@ class P02PaymentAndSecurityRemediationTest extends TestCase
         $api->assertHeader('X-Frame-Options', 'SAMEORIGIN');
 
         // RBAC isolation checks
-        $this->get('/admin')->assertRedirect('/admin/login');
+        $this->get('/md-control-center')->assertRedirect('/md-control-center/login');
         $this->actingAs($this->customerA)->get('/partner/subscription')->assertForbidden();
         $this->actingAs($this->partnerA)->get('/subscriptions')->assertForbidden();
     }

@@ -15,9 +15,12 @@ class Show extends Component
 
     public string $assignedTo = '';
     public string $newStatus = '';
+    public string $newSafetyStatus = 'pending';
     public string $newPriority = '';
     public string $resolutionNote = '';
     public string $escalationReason = '';
+    public string $enforcementAction = 'warning';
+    public string $enforcementReason = '';
     public string $replyMessage = '';
     public bool $isInternal = false;
 
@@ -51,6 +54,46 @@ class Show extends Component
             $this->resolutionNote = '';
             $this->reloadTicket($this->ticket->id);
             $this->flashMessage = 'Ticket status updated.';
+        } catch (ValidationException $e) {
+            $this->errorMessage = collect($e->errors())->flatten()->first() ?? $e->getMessage();
+        }
+    }
+
+    public function updateSafetyStatus(SupportManagementService $service): void
+    {
+        $this->resetMessages();
+        abort_unless(auth()->user()?->can('support.manage'), 403);
+
+        try {
+            $service->updateSafetyStatus(
+                $this->ticket,
+                $this->newSafetyStatus,
+                auth()->user(),
+                $this->resolutionNote ?: null
+            );
+            $this->resolutionNote = '';
+            $this->reloadTicket($this->ticket->id);
+            $this->flashMessage = 'Safety complaint status updated and complainant notified.';
+        } catch (ValidationException $e) {
+            $this->errorMessage = collect($e->errors())->flatten()->first() ?? $e->getMessage();
+        }
+    }
+
+    public function applySafetyEnforcement(SupportManagementService $service): void
+    {
+        $this->resetMessages();
+        abort_unless(auth()->user()?->can('support.manage'), 403);
+
+        try {
+            $service->restrictReportedPartyAccount(
+                $this->ticket,
+                auth()->user(),
+                $this->enforcementAction,
+                $this->enforcementReason
+            );
+            $this->enforcementReason = '';
+            $this->reloadTicket($this->ticket->id);
+            $this->flashMessage = 'Administrative enforcement action recorded.';
         } catch (ValidationException $e) {
             $this->errorMessage = collect($e->errors())->flatten()->first() ?? $e->getMessage();
         }
@@ -99,6 +142,7 @@ class Show extends Component
         $this->ticket = SupportTicket::query()
             ->with([
                 'user:id,name,phone',
+                'reportedUser:id,name,phone,status',
                 'booking:id,booking_number',
                 'assignee:id,name',
                 'escalatedBy:id,name',
@@ -112,6 +156,7 @@ class Show extends Component
 
         $this->assignedTo = (string) ($this->ticket->assigned_to ?? '');
         $this->newStatus = $this->ticket->status;
+        $this->newSafetyStatus = (string) ($this->ticket->safety_status ?? 'pending');
         $this->newPriority = $this->ticket->priority;
     }
 

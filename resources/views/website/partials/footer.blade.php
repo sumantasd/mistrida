@@ -19,11 +19,11 @@
 
     $footerDescription = trim((string) ($ws['footer_description'] ?? 'Book verified and skilled Mistris for all your home and local service needs. Fast, Reliable and Hassle-Free.'));
     $currentYear = date('Y');
-    $rawCopyright = trim((string) ($ws['copyright_text'] ?? '© '.$currentYear.' Mistri Da. All rights reserved.'));
-    if ($rawCopyright === '© Mistri Da. All rights reserved.') {
-        $rawCopyright = '© {year} Mistri Da. All rights reserved.';
+    $rawCopyright = trim((string) ($ws['copyright_text'] ?? '© 2027 Mistrida Technologies | All rights reserved.'));
+    if ($rawCopyright === '© Mistri Da. All rights reserved.' || $rawCopyright === '© {year} Mistri Da. All rights reserved.') {
+        $rawCopyright = '© 2027 Mistrida Technologies | All rights reserved.';
     }
-    $resolvedCopyright = str_replace(['{year}', '2026'], $currentYear, $rawCopyright);
+    $resolvedCopyright = str_replace(['{year}'], $currentYear, $rawCopyright);
 
     $normalizeFooterUrl = static fn (?string $url): string => preg_replace('#^/pages/([a-z0-9-]+)$#i', '/$1', trim((string) $url)) ?? '/';
 
@@ -60,41 +60,39 @@
         ],
     ];
 
-    $publishedCmsSlugs = \App\Models\CmsPage::query()
-        ->whereIn('slug', array_values(array_unique(array_column($configuredLegalSlots, 'slug'))))
+    $primaryLegalSlugs = array_column($configuredLegalSlots, 'slug');
+    foreach (\App\Services\Admin\WebsiteCmsService::LEGAL_PAGES as $legalSlug => $legalMeta) {
+        if (! in_array($legalSlug, $primaryLegalSlugs, true)) {
+            $configuredLegalSlots[] = [
+                'visible' => true,
+                'label' => $legalMeta['title'],
+                'slug' => $legalSlug,
+                'order' => (int) $legalMeta['order'],
+            ];
+        }
+    }
+
+    $publishedCmsPages = \App\Models\CmsPage::query()
+        ->whereIn('slug', array_values(array_unique(array_merge(array_column($configuredLegalSlots, 'slug'), ['faq']))))
         ->where('status', 'published')
-        ->pluck('slug')
+        ->pluck('title', 'slug')
         ->all();
+    $publishedCmsSlugs = array_keys($publishedCmsPages);
 
     $publishedLegalLinks = collect($configuredLegalSlots)
-        ->filter(fn (array $slot): bool => $slot['visible'] && in_array($slot['slug'], $publishedCmsSlugs, true))
+        ->filter(fn (array $slot): bool => $slot['visible'] && array_key_exists($slot['slug'], $publishedCmsPages))
+        ->map(function (array $slot) use ($publishedCmsPages, $primaryLegalSlugs): array {
+            if (! in_array($slot['slug'], $primaryLegalSlugs, true)) {
+                $slot['label'] = $publishedCmsPages[$slot['slug']] ?: $slot['label'];
+            }
+            return $slot;
+        })
         ->sortBy('order')
         ->values()
         ->all();
 
     $footerSocials = $footerSocialVisible
-        ? collect([
-            ['platform' => 'facebook', 'name' => 'Facebook', 'badge' => 'f', 'default_order' => 1],
-            ['platform' => 'instagram', 'name' => 'Instagram', 'badge' => 'ig', 'default_order' => 2],
-            ['platform' => 'youtube', 'name' => 'YouTube', 'badge' => 'yt', 'default_order' => 3],
-            ['platform' => 'linkedin', 'name' => 'LinkedIn', 'badge' => 'in', 'default_order' => 4],
-            ['platform' => 'x', 'name' => 'X', 'badge' => 'x', 'default_order' => 5],
-        ])->map(function (array $meta) use ($ws): ?array {
-            $p = $meta['platform'];
-            $url = trim((string) ($ws["{$p}_url"] ?? ''));
-            $isValidUrl = $url !== '' && preg_match('/^https?:\/\//i', $url) === 1 && filter_var($url, FILTER_VALIDATE_URL) !== false;
-            if (empty($ws["footer_{$p}_visible"]) || ! $isValidUrl) {
-                return null;
-            }
-            return [
-                'platform' => $p,
-                'name' => $meta['name'],
-                'badge' => $meta['badge'],
-                'url' => $url,
-                'icon_visible' => (bool) ($ws["footer_{$p}_icon_visible"] ?? true),
-                'order' => (int) ($ws["footer_{$p}_order"] ?? $meta['default_order']),
-            ];
-        })->filter()->sortBy('order')->values()->all()
+        ? app(\App\Services\Admin\WebsiteCmsService::class)->getActiveSocialLinks('footer')
         : [];
 @endphp
 
@@ -120,6 +118,11 @@
                 <p class="text-xs sm:text-sm text-white/80 leading-relaxed">
                     {{ $footerDescription }}
                 </p>
+                <div class="space-y-1 text-xs text-white/80">
+                    <p><x-business.phone class="hover:text-[#FF6B00] transition" /></p>
+                    <p><x-business.email class="hover:text-[#FF6B00] transition" /></p>
+                    <p class="text-[11px] text-white/65 leading-relaxed"><x-business.address /></p>
+                </div>
                 <div class="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-2 xl:grid-cols-4 gap-2 pt-1">
                     @foreach ([
                         ['Fast Booking', 'bolt'],
@@ -251,66 +254,41 @@
             @endif
         </div>
 
-        {{-- Legal & Policies + Follow Us Row --}}
-        @if ($footerLegalVisible || $footerSocialVisible)
-            <div class="py-5 border-y border-white/10 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-                @if ($footerLegalVisible)
-                    <div class="flex flex-col sm:flex-row sm:items-center gap-3 sm:gap-5">
-                        @if ($footerLegalHeadingVisible)
-                            <p class="text-xs font-extrabold uppercase tracking-wider text-white flex items-center gap-2">
-                                <span class="w-2 h-2 rounded-full bg-[#FF6B00]"></span>
-                                <span>Legal &amp; Policies</span>
-                            </p>
-                        @endif
-                        @if ($publishedLegalLinks !== [])
-                            <nav aria-label="Legal and Policies" class="flex flex-wrap items-center gap-x-5 gap-y-2 text-xs font-semibold text-white/85">
-                                @foreach ($publishedLegalLinks as $lLink)
-                                    <a href="{{ route('website.page', $lLink['slug']) }}" class="inline-flex items-center gap-1.5 hover:text-[#FF6B00] transition">
-                                        <span class="text-[#FF6B00]">&bull;</span>
-                                        <span>{{ $lLink['label'] }}</span>
-                                    </a>
-                                @endforeach
-                            </nav>
-                        @else
-                            <p class="text-xs text-white/65">Our policies are being updated.</p>
-                        @endif
-                    </div>
+        {{-- Section 2: Dedicated Full-Width Legal & Policies Section --}}
+        @if ($footerLegalVisible)
+            <div class="pt-6 pb-5 border-t border-white/10 space-y-3.5">
+                @if ($footerLegalHeadingVisible)
+                    <p class="text-xs font-extrabold uppercase tracking-wider text-white flex items-center gap-2">
+                        <span class="w-2 h-2 rounded-full bg-[#FF6B00]"></span>
+                        <span>Legal &amp; Policies</span>
+                    </p>
                 @endif
+                @if ($publishedLegalLinks !== [])
+                    <nav aria-label="Legal and Policies" class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-x-6 gap-y-2.5 text-xs font-semibold text-white/85">
+                        @foreach ($publishedLegalLinks as $lLink)
+                            <a href="{{ route('website.page', $lLink['slug']) }}" class="inline-flex items-center gap-2 hover:text-[#FF6B00] focus:text-[#FF6B00] focus:outline-none transition">
+                                <span class="w-1.5 h-1.5 rounded-full bg-[#FF6B00] shrink-0"></span>
+                                <span class="truncate">{{ $lLink['label'] }}</span>
+                            </a>
+                        @endforeach
+                    </nav>
+                @else
+                    <p class="text-xs text-white/65">Our policies are being updated.</p>
+                @endif
+            </div>
+        @endif
 
-                @if ($footerSocialVisible)
-                    <div class="flex flex-wrap items-center gap-3">
-                        <span class="text-xs font-extrabold uppercase tracking-wider text-white flex items-center gap-2">
-                            <span class="w-2 h-2 rounded-full bg-[#FF6B00]"></span>
-                            <span>{{ $footerSocialHeading }}</span>
-                        </span>
-                        @if ($footerSocials !== [])
-                            <div class="flex flex-wrap items-center gap-2">
-                                @foreach ($footerSocials as $sItem)
-                                    @if ($sItem['icon_visible'])
-                                        <a href="{{ $sItem['url'] }}" target="_blank" rel="noopener noreferrer" aria-label="{{ $sItem['name'] }}" title="{{ $sItem['name'] }}" class="w-8 h-8 rounded-lg bg-white/10 hover:bg-[#FF6B00] border border-white/10 flex items-center justify-center text-white transition">
-                                            @if ($sItem['platform'] === 'facebook')
-                                                <svg class="w-4 h-4" fill="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path d="M13.5 22v-8h2.7l.4-3h-3.1V9.1c0-.9.3-1.5 1.6-1.5h1.6V4.9c-.3 0-1.3-.1-2.4-.1-2.4 0-4 1.4-4 4.1V11H7.7v3h2.6v8h3.2z"/></svg>
-                                            @elseif ($sItem['platform'] === 'instagram')
-                                                <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="5"/><circle cx="12" cy="12" r="4"/><circle cx="17.5" cy="6.5" r="1" fill="currentColor" stroke="none"/></svg>
-                                            @elseif ($sItem['platform'] === 'youtube')
-                                                <svg class="w-4 h-4" fill="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path d="M21.5 7.5a2.7 2.7 0 00-1.9-1.9C17.9 5.1 12 5.1 12 5.1s-5.9 0-7.6.5A2.7 2.7 0 002.5 7.5 28 28 0 002 12a28 28 0 00.5 4.5 2.7 2.7 0 001.9 1.9c1.7.5 7.6.5 7.6.5s5.9 0 7.6-.5a2.7 2.7 0 001.9-1.9A28 28 0 0022 12a28 28 0 00-.5-4.5zM10 15V9l5 3-5 3z"/></svg>
-                                            @elseif ($sItem['platform'] === 'linkedin')
-                                                <svg class="w-4 h-4" fill="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path d="M6.9 8.5a1.9 1.9 0 110-3.8 1.9 1.9 0 010 3.8zM5.3 19.5V10h3.2v9.5H5.3zm5.2 0V10h3.1v1.3h.1c.4-.8 1.5-1.6 3.1-1.6 3.3 0 3.9 2.2 3.9 5v4.8h-3.2v-4.2c0-1 0-2.3-1.4-2.3s-1.6 1.1-1.6 2.2v4.3h-3.2z"/></svg>
-                                            @else
-                                                <svg class="w-3.5 h-3.5" fill="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path d="M18.2 3H21l-6.5 7.4L22 21h-5.9l-4.6-6-5.3 6H3.4l7-8L3 3h6l4.2 5.5L18.2 3zm-1 16.2h1.6L8 4.7H6.3l10.9 14.5z"/></svg>
-                                            @endif
-                                        </a>
-                                    @else
-                                        <a href="{{ $sItem['url'] }}" target="_blank" rel="noopener noreferrer" aria-label="{{ $sItem['name'] }}" class="px-2.5 h-8 rounded-lg bg-white/10 hover:bg-[#FF6B00] border border-white/10 inline-flex items-center justify-center text-[11px] font-semibold text-white transition">
-                                            {{ $sItem['name'] }}
-                                        </a>
-                                    @endif
-                                @endforeach
-                            </div>
-                        @else
-                            <p class="text-xs text-white/65">Connect with us soon.</p>
-                        @endif
-                    </div>
+        {{-- Section 3: Separate Follow Us Row --}}
+        @if ($footerSocialVisible)
+            <div class="py-5 border-y border-white/10 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                <span class="text-xs font-extrabold uppercase tracking-wider text-white flex items-center gap-2">
+                    <span class="w-2 h-2 rounded-full bg-[#FF6B00]"></span>
+                    <span>{{ $footerSocialHeading }}</span>
+                </span>
+                @if ($footerSocials !== [])
+                    <x-social-links variant="footer" :links="$footerSocials" />
+                @else
+                    <p class="text-xs text-white/65">Connect with us soon.</p>
                 @endif
             </div>
         @endif

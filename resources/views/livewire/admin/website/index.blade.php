@@ -323,6 +323,15 @@
                     <input type="email" wire:model="contactEmail" placeholder="Official Email" class="rounded-lg border-slate-200 text-xs" />
                     <input type="text" wire:model="contactPhone" placeholder="Official Phone" class="rounded-lg border-slate-200 text-xs" />
                 </div>
+                <div class="grid grid-cols-1 md:grid-cols-3 gap-3 mt-3">
+                    <input type="text" wire:model="companyName" placeholder="Company Name (e.g. Mistrida Technologies)" class="rounded-lg border-slate-200 text-xs" />
+                    <input type="url" wire:model="websiteUrl" placeholder="Official Website URL (https://mistrida.com)" class="rounded-lg border-slate-200 text-xs" />
+                    <input type="text" wire:model="contactPinCode" placeholder="PIN Code (e.g. 741201)" class="rounded-lg border-slate-200 text-xs" />
+                </div>
+                <div class="grid grid-cols-1 md:grid-cols-2 gap-3 mt-3">
+                    <input type="text" wire:model="grievanceOfficerName" placeholder="Grievance Officer Name (Optional / Pending)" class="rounded-lg border-slate-200 text-xs" />
+                    <input type="text" wire:model="grievanceOfficerDesignation" placeholder="Grievance Officer Designation (Optional)" class="rounded-lg border-slate-200 text-xs" />
+                </div>
                 <input type="text" wire:model="contactAddress" placeholder="Official Address" class="mt-3 w-full rounded-lg border-slate-200 text-xs" />
                 <textarea wire:model="footerDescription" rows="2" placeholder="Footer Description" class="mt-3 w-full rounded-lg border-slate-200 text-xs"></textarea>
                 <input type="text" wire:model="copyrightText" placeholder="Copyright Text" class="mt-3 w-full rounded-lg border-slate-200 text-xs" />

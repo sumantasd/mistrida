@@ -50,13 +50,14 @@ class FourWebsitePagesTest extends TestCase
 
         $this->get('/about-us')
             ->assertOk()
-            ->assertSee('Making Home Services Easier, One Booking at a Time.')
+            ->assertSee('About Mistri Da')
             ->assertSee('Who We Are')
             ->assertSee('Our Mission')
             ->assertSee('Our Vision')
-            ->assertSee('Why Choose Mistri Da?')
-            ->assertSee('Our Marketplace')
-            ->assertSee(route('partner.landing'));
+            ->assertSee('Why Choose Mistri Da')
+            ->assertSee('How Mistri Da Works')
+            ->assertSee('Our Commitment')
+            ->assertSee('Need a Trusted Professional for Your Home?');
 
         // Draft gating: unpublishing returns 404 publicly
         $about = CmsPage::query()->where('slug', 'about-us')->firstOrFail();

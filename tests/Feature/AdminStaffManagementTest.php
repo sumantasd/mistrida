@@ -28,7 +28,7 @@ class AdminStaffManagementTest extends TestCase
 
     public function test_guest_and_unauthorized_users_cannot_access_staff_management(): void
     {
-        $this->get('/admin/staff')->assertRedirect('/admin/login');
+        $this->get('/admin/staff')->assertRedirect('/md-control-center/login');
 
         $customer = User::create([
             'name' => 'Customer',
@@ -285,7 +285,7 @@ class AdminStaffManagementTest extends TestCase
 
         // Suspended staff cannot access admin routes
         $this->actingAs($staff->fresh(), 'web')
-            ->get('/admin')
+            ->get('/md-control-center')
             ->assertForbidden();
     }
 

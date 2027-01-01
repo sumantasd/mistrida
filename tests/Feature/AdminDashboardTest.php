@@ -36,7 +36,7 @@ class AdminDashboardTest extends TestCase
 
     public function test_guest_cannot_access_admin_dashboard(): void
     {
-        $this->get('/admin')->assertRedirect('/admin/login');
+        $this->get('/md-control-center')->assertRedirect('/md-control-center/login');
     }
 
     public function test_customer_and_mistri_cannot_access_admin_dashboard(): void
@@ -50,7 +50,7 @@ class AdminDashboardTest extends TestCase
             $user->assignRole($role);
 
             $this->actingAs($user, 'web')
-                ->get('/admin')
+                ->get('/md-control-center')
                 ->assertForbidden();
         }
     }
@@ -66,7 +66,7 @@ class AdminDashboardTest extends TestCase
         $inactiveAdmin->assignRole('admin');
 
         $this->actingAs($inactiveAdmin, 'web')
-            ->get('/admin')
+            ->get('/md-control-center')
             ->assertForbidden();
     }
 
@@ -82,7 +82,7 @@ class AdminDashboardTest extends TestCase
             $user->assignRole($role);
 
             $this->actingAs($user, 'web')
-                ->get('/admin')
+                ->get('/md-control-center')
                 ->assertOk()
                 ->assertSee('Admin Dashboard')
                 ->assertSee('Total Customers')
@@ -98,7 +98,7 @@ class AdminDashboardTest extends TestCase
         $admin = $this->createActiveAdmin('super_admin', 'empty@example.test');
 
         $this->actingAs($admin, 'web')
-            ->get('/admin')
+            ->get('/md-control-center')
             ->assertOk()
             ->assertSee('No customers registered yet')
             ->assertSee('No Mistris registered yet')
@@ -186,7 +186,7 @@ class AdminDashboardTest extends TestCase
         $this->assertSame(2, $serviceData['kpis']['pending_verifications']);
         $this->assertCount(7, $serviceData['registration_trends']);
 
-        $response = $this->actingAs($admin, 'web')->get('/admin');
+        $response = $this->actingAs($admin, 'web')->get('/md-control-center');
 
         $response->assertOk()
             ->assertSee('Rohan Das')
@@ -226,7 +226,7 @@ class AdminDashboardTest extends TestCase
         ]);
 
         $this->actingAs($staff, 'web')
-            ->get('/admin')
+            ->get('/md-control-center')
             ->assertOk()
             ->assertDontSee('Hidden Customer')
             ->assertDontSee('sensitive_event');
@@ -258,7 +258,7 @@ class AdminDashboardTest extends TestCase
         $superAdmin = $this->createActiveAdmin('super_admin', 'ref.super@example.test');
 
         $this->actingAs($superAdmin, 'web')
-            ->get('/admin')
+            ->get('/md-control-center')
             ->assertOk()
             ->assertSee('Revenue Trends')
             ->assertSee('Booking Trends')

@@ -2,8 +2,10 @@
 
 @section('content')
 @php
-    $isLegalPage = in_array($page->slug, ['privacy-policy', 'terms-and-conditions', 'cancellation-and-refund-policy'], true);
+    $legalSlugs = array_keys(\App\Services\Admin\WebsiteCmsService::LEGAL_PAGES);
+    $isLegalPage = in_array($page->slug, $legalSlugs, true);
     $rawContent = (string) (preg_replace('#href=(["\'])/pages/([a-z0-9-]+)\1#i', 'href=$1/$2$1', (string) $page->content) ?? $page->content);
+    $rawContent = app(\App\Services\Admin\WebsiteCmsService::class)->resolveCompanyTokens($rawContent);
     $tocItems = [];
     $processedContent = $rawContent;
 
@@ -49,13 +51,15 @@
     @include('website.partials.cms-how-it-works')
 @elseif ($page->slug === 'about-us')
     @include('website.partials.cms-about-us')
+@elseif ($page->slug === 'faq')
+    @include('website.partials.cms-faq')
 @else
 <div id="legal-page-top" class="bg-[#F8FAFC] border-t border-slate-100">
     {{-- Page Header / Hero --}}
     <section class="relative overflow-hidden bg-[#0A2540] text-white">
         <div class="pointer-events-none absolute -top-16 -right-16 w-64 h-64 rounded-full bg-[#FF6B00]/15 blur-2xl"></div>
         <div class="max-w-[1280px] mx-auto px-4 sm:px-6 lg:px-8 py-8 sm:py-11 relative z-10">
-            <nav aria-label="Breadcrumb" class="flex flex-wrap items-center gap-1.5 text-xs text-white/75 mb-3">
+            <nav aria-label="Breadcrumb" class="hidden lg:flex flex-wrap items-center gap-1.5 text-xs text-white/75 mb-3">
                 <a href="{{ route('website.home') }}" class="hover:text-[#FF6B00] transition">Home</a>
                 <span>/</span>
                 @if ($isLegalPage)
@@ -75,10 +79,15 @@
                         {{ $page->meta_description }}
                     </p>
                 @endif
-                @if ($page->published_at)
+                @if ($isLegalPage)
+                    <p class="pt-1 inline-flex flex-wrap items-center gap-2 text-[11px] font-semibold text-[#FF9B4D]">
+                        <span class="w-2 h-2 rounded-full bg-[#FF6B00]"></span>
+                        <span>Effective Date: 01 January 2027 &bull; Last Updated: 01 January 2027</span>
+                    </p>
+                @elseif ($lastUpdatedDate)
                     <p class="pt-1 inline-flex items-center gap-2 text-[11px] font-semibold text-[#FF9B4D]">
                         <span class="w-2 h-2 rounded-full bg-[#FF6B00]"></span>
-                        <span>Published: {{ $lastUpdatedDate?->format('d M Y') }}</span>
+                        <span>Last Updated: {{ $lastUpdatedDate->format('d M Y') }}</span>
                     </p>
                 @endif
             </div>

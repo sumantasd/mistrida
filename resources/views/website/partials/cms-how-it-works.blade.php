@@ -10,7 +10,7 @@
     <section class="bg-[#0A2540] text-white relative overflow-hidden">
         <div class="max-w-[1280px] mx-auto px-4 sm:px-6 lg:px-8 py-10 sm:py-14 grid grid-cols-1 lg:grid-cols-12 gap-8 items-center">
             <div class="lg:col-span-7 space-y-5">
-                <nav aria-label="Breadcrumb" class="flex items-center gap-1.5 text-xs text-white/75">
+                <nav aria-label="Breadcrumb" class="hidden lg:flex items-center gap-1.5 text-xs text-white/75">
                     <a href="{{ route('website.home') }}" class="hover:text-[#FF6B00] transition">Home</a>
                     <span>/</span>
                     <span class="text-white font-semibold">{{ $page->title ?: 'How It Works' }}</span>

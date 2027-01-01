@@ -5,8 +5,12 @@ namespace Tests\Feature;
 use App\Enums\UserStatus;
 use App\Livewire\Admin\Finance\Gateway as AdminGatewayComponent;
 use App\Models\IntegrationSetting;
+use App\Models\IntegrationSettingHistory;
 use App\Models\User;
+use App\Services\Admin\SystemSettingsService;
 use App\Services\Finance\GatewayConfigService;
+use App\Services\Finance\Gateways\RazorpayGateway;
+use App\Services\Notifications\FirebaseFcmService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
@@ -212,5 +216,144 @@ class GatewayCredentialDecryptionTest extends TestCase
         $persisted = DB::table('integration_settings')->where('id', $row->id)->first();
         $this->assertSame(1, (int) $persisted->is_enabled);
         $this->assertSame($foreignCiphertext, $persisted->encrypted_credentials);
+    }
+
+    public function test_integration_setting_and_history_encrypted_array_casts_roundtrip(): void
+    {
+        $setting = IntegrationSetting::query()->updateOrCreate(
+            ['category' => 'payment', 'provider_key' => 'razorpay'],
+            [
+                'is_enabled' => false,
+                'is_default' => false,
+                'public_config' => ['environment' => 'sandbox', 'version' => 1],
+                'encrypted_credentials' => ['key_id' => 'rzp_test_roundtrip', 'key_secret' => 'secret_roundtrip'],
+                'updated_by' => $this->admin->id,
+            ]
+        );
+
+        $rawDb = DB::table('integration_settings')->where('id', $setting->id)->value('encrypted_credentials');
+        $this->assertIsString($rawDb);
+        $this->assertStringNotContainsString('secret_roundtrip', $rawDb);
+        $this->assertSame('secret_roundtrip', $setting->fresh()->encrypted_credentials['key_secret']);
+
+        $history = IntegrationSettingHistory::query()->create([
+            'integration_setting_id' => $setting->id,
+            'provider_key' => 'razorpay',
+            'version' => 1,
+            'environment' => 'sandbox',
+            'is_enabled' => false,
+            'is_active' => false,
+            'public_config' => ['environment' => 'sandbox'],
+            'encrypted_credentials' => ['key_id' => 'rzp_test_hist', 'key_secret' => 'secret_hist'],
+            'action' => 'updated',
+            'updated_by' => $this->admin->id,
+        ]);
+
+        $rawHistDb = DB::table('integration_setting_histories')->where('id', $history->id)->value('encrypted_credentials');
+        $this->assertIsString($rawHistDb);
+        $this->assertStringNotContainsString('secret_hist', $rawHistDb);
+        $this->assertSame('secret_hist', $history->fresh()->encrypted_credentials['key_secret']);
+    }
+
+    public function test_google_maps_credential_retrieval_unreadable_fallback_and_reconfiguration(): void
+    {
+        $settingsService = app(SystemSettingsService::class);
+
+        $saved = $settingsService->updateIntegration('google_maps', [
+            'is_enabled' => true,
+            'environment' => 'production',
+            'api_key' => 'AIzaSyTestGoogleMapsKey1234',
+        ], $this->admin);
+
+        $this->assertTrue($saved['is_configured']);
+        $this->assertFalse($saved['credentials_unreadable']);
+
+        $row = IntegrationSetting::query()->where('provider_key', 'google_maps')->firstOrFail();
+        $foreignCiphertext = base64_encode('{"iv":"AAAAAAAAAAAAAAAAAAAAAA==","value":"foreignmaps","mac":"badmac"}');
+        DB::table('integration_settings')->where('id', $row->id)->update(['encrypted_credentials' => $foreignCiphertext]);
+
+        // Overview does not crash and marks credentials unreadable without exposing ciphertext
+        $overview = $settingsService->getIntegrationsOverview()['integrations']['google_maps'];
+        $this->assertFalse($overview['is_configured']);
+        $this->assertTrue($overview['credentials_unreadable']);
+        $this->assertSame([], $overview['masked_fields']);
+
+        // Reconfiguring Google Maps replaces unreadable ciphertext cleanly
+        $reconfigured = $settingsService->updateIntegration('google_maps', [
+            'is_enabled' => true,
+            'environment' => 'production',
+            'api_key' => 'AIzaSyTestGoogleMapsNew5678',
+        ], $this->admin);
+
+        $this->assertTrue($reconfigured['is_configured']);
+        $this->assertFalse($reconfigured['credentials_unreadable']);
+        $this->assertSame('AIzaSyTestGoogleMapsNew5678', $row->fresh()->encrypted_credentials['api_key']);
+    }
+
+    public function test_razorpay_webhook_signature_verification_remains_intact(): void
+    {
+        $gateway = app(RazorpayGateway::class);
+        $payload = json_encode(['event' => 'payment.captured', 'payload' => ['payment' => ['entity' => ['id' => 'pay_123']]]]);
+        $secret = 'whsec_test_12345';
+        $validSignature = hash_hmac('sha256', (string) $payload, $secret);
+
+        $this->assertTrue($gateway->verifyWebhookSignature((string) $payload, ['X-Razorpay-Signature' => $validSignature], ['webhook_secret' => $secret], 'sandbox'));
+        $this->assertFalse($gateway->verifyWebhookSignature((string) $payload, ['X-Razorpay-Signature' => 'invalid_signature'], ['webhook_secret' => $secret], 'sandbox'));
+    }
+
+    public function test_firebase_fcm_unreadable_credentials_fallback_and_reconfiguration(): void
+    {
+        $fcm = app(FirebaseFcmService::class);
+        $privateKey = "-----BEGIN PRIVATE KEY-----\nMIIBVQIBADANBgkqhkiG9w0BAQEFAASCAT8wggE7AgEAAkEAtestkeydata\n-----END PRIVATE KEY-----";
+        $serviceAccountJson = json_encode([
+            'type' => 'service_account',
+            'project_id' => 'mistrida-fcm-prod',
+            'private_key_id' => 'key_id_123',
+            'private_key' => $privateKey,
+            'client_email' => 'firebase-adminsdk@mistrida-fcm-prod.iam.gserviceaccount.com',
+            'token_uri' => 'https://oauth2.googleapis.com/token',
+        ], JSON_THROW_ON_ERROR);
+
+        $row = IntegrationSetting::query()->updateOrCreate(
+            ['category' => FirebaseFcmService::CATEGORY, 'provider_key' => FirebaseFcmService::PROVIDER_KEY],
+            [
+                'is_enabled' => true,
+                'public_config' => ['project_id' => 'mistrida-fcm-prod'],
+                'encrypted_credentials' => ['client_email' => 'old@example.com', 'private_key' => 'old'],
+                'updated_by' => $this->admin->id,
+            ]
+        );
+
+        $foreignCiphertext = base64_encode('{"iv":"AAAAAAAAAAAAAAAAAAAAAA==","value":"foreignfcm","mac":"badmac"}');
+        DB::table('integration_settings')->where('id', $row->id)->update(['encrypted_credentials' => $foreignCiphertext]);
+
+        // Status/read methods do not crash and report unconfigured safely
+        $this->assertFalse($fcm->isConfigured());
+        $this->assertFalse($fcm->hasStoredCredentials());
+        $status = $fcm->getPublicStatus();
+        $this->assertFalse($status['is_configured']);
+        $this->assertFalse($status['has_credentials']);
+
+        // Reconfigure with valid Service Account JSON
+        $updated = $fcm->saveConfiguration(
+            projectId: 'mistrida-fcm-prod',
+            serviceAccountJson: $serviceAccountJson,
+            actor: $this->admin,
+            confirmReplace: true,
+            isEnabled: true
+        );
+
+        $this->assertTrue($fcm->isConfigured());
+        $this->assertTrue($fcm->hasStoredCredentials());
+        $this->assertSame('firebase-adminsdk@mistrida-fcm-prod.iam.gserviceaccount.com', $updated->fresh()->encrypted_credentials['client_email']);
+        $this->assertSame($privateKey, $updated->fresh()->encrypted_credentials['private_key']);
+        $this->assertNotSame($foreignCiphertext, DB::table('integration_settings')->where('id', $row->id)->value('encrypted_credentials'));
+
+        // Audit log recorded without leaking private key or ciphertext
+        $auditRow = \App\Models\ActivityLog::query()->where('action', 'fcm.configuration_updated')->latest('id')->first();
+        $this->assertNotNull($auditRow);
+        $serializedAudit = json_encode($auditRow->toArray());
+        $this->assertStringNotContainsString('MIIBVQIBADANBgkqhkiG9w0BAQEFAASCAT8wggE7AgEAAkEAtestkeydata', (string) $serializedAudit);
+        $this->assertStringNotContainsString($foreignCiphertext, (string) $serializedAudit);
     }
 }

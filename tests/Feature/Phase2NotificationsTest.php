@@ -42,7 +42,7 @@ class Phase2NotificationsTest extends TestCase
         $staff = $this->makeUser('staff', '00001');
         $customer = $this->makeUser('customer', '00002');
 
-        $this->get('/admin/notifications')->assertRedirect('/admin/login');
+        $this->get('/admin/notifications')->assertRedirect('/md-control-center/login');
 
         foreach ([$staff, $customer] as $user) {
             $this->actingAs($user, 'web')->get('/admin/notifications')->assertForbidden();

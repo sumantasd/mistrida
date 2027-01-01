@@ -173,12 +173,12 @@ class AdminActivityLogTest extends TestCase
         ]);
         $admin->assignRole('admin');
 
-        $this->post('/admin/login', [
+        $this->post('/md-control-center/login', [
             'email' => 'admin.audit@example.test',
             'password' => 'Str0ng!Pass#99',
-        ])->assertRedirect('/admin');
+        ])->assertRedirect('/md-control-center');
 
-        $this->post('/admin/logout')->assertRedirect('/admin/login');
+        $this->post('/admin/logout')->assertRedirect('/md-control-center/login');
 
         $this->assertSame(2, AuthAuditLog::query()->where('user_id', $admin->id)->count());
         $this->assertSame(0, ActivityLog::query()->count());

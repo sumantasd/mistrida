@@ -23,6 +23,59 @@
     </div>
 
     @if (in_array($activeTab, ['all', 'logs'], true))
+        @if ($batchSummaries instanceof \Illuminate\Contracts\Pagination\LengthAwarePaginator && $batchSummaries->total() > 0)
+            <div class="bg-white rounded-2xl border border-slate-200 overflow-hidden">
+                <div class="px-5 py-3.5 border-b border-slate-100 flex items-center justify-between">
+                    <h3 class="text-sm font-bold text-[#092D55]">Broadcast Delivery Summary</h3>
+                    <span class="text-[11px] text-slate-500">Grouped by broadcast batch</span>
+                </div>
+                <div class="overflow-x-auto">
+                    <table class="min-w-full divide-y divide-slate-200 text-xs">
+                        <thead class="bg-slate-50 text-slate-600 font-semibold">
+                            <tr>
+                                <th class="px-4 py-2.5 text-left">Notification Title</th>
+                                <th class="px-4 py-2.5 text-left">Target Audience</th>
+                                <th class="px-4 py-2.5 text-left">Channel</th>
+                                <th class="px-4 py-2.5 text-center">Total</th>
+                                <th class="px-4 py-2.5 text-center">Sent</th>
+                                <th class="px-4 py-2.5 text-center">Failed</th>
+                                <th class="px-4 py-2.5 text-left">Status</th>
+                                <th class="px-4 py-2.5 text-left">Date &amp; Time</th>
+                            </tr>
+                        </thead>
+                        <tbody class="divide-y divide-slate-100">
+                            @foreach ($batchSummaries as $batch)
+                                @php
+                                    $batchStatus = (int) $batch->failed_count === 0
+                                        ? 'Completed'
+                                        : ((int) $batch->success_count > 0 ? 'Partial' : 'Failed');
+                                @endphp
+                                <tr class="hover:bg-slate-50">
+                                    <td class="px-4 py-2.5 font-semibold text-[#092D55]">{{ $batch->title }}</td>
+                                    <td class="px-4 py-2.5 text-slate-600">
+                                        {{ \App\Services\Admin\NotificationManagementService::TARGET_AUDIENCES[$batch->target_audience] ?? ucwords(str_replace('_', ' ', (string) ($batch->target_audience ?? 'Custom'))) }}
+                                        @if (! empty($batch->target_app))
+                                            <span class="ml-1 text-[10px] uppercase text-slate-400">({{ $batch->target_app }})</span>
+                                        @endif
+                                    </td>
+                                    <td class="px-4 py-2.5 uppercase text-slate-600">{{ $batch->channel }}</td>
+                                    <td class="px-4 py-2.5 text-center font-semibold">{{ $batch->total_recipients }}</td>
+                                    <td class="px-4 py-2.5 text-center font-bold text-emerald-700">{{ $batch->success_count }}</td>
+                                    <td class="px-4 py-2.5 text-center font-bold {{ (int) $batch->failed_count > 0 ? 'text-rose-600' : 'text-slate-400' }}">{{ $batch->failed_count }}</td>
+                                    <td class="px-4 py-2.5">
+                                        <span class="rounded-full px-2 py-0.5 text-[10px] font-bold {{ $batchStatus === 'Completed' ? 'bg-emerald-100 text-emerald-700' : ($batchStatus === 'Partial' ? 'bg-amber-100 text-amber-800' : 'bg-rose-100 text-rose-700') }}">
+                                            {{ $batchStatus }}
+                                        </span>
+                                    </td>
+                                    <td class="px-4 py-2.5 text-slate-500 whitespace-nowrap">{{ \Carbon\Carbon::parse($batch->sent_at_ts)->timezone('Asia/Kolkata')->format('d M Y, h:i A') }}</td>
+                                </tr>
+                            @endforeach
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+        @endif
+
         <div class="bg-white rounded-2xl border border-slate-200 p-4 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-3 items-end">
             <div class="lg:col-span-2">
                 <label class="block text-[11px] font-medium text-slate-600 mb-1">Search</label>
@@ -210,6 +263,48 @@
                 </div>
             </div>
 
+            <!-- Registered Customer Devices -->
+            <div class="bg-white rounded-2xl border border-slate-200 overflow-hidden">
+                <div class="px-5 py-4 border-b border-slate-100">
+                    <h4 class="text-sm font-bold text-[#092D55]">Registered Customer Devices</h4>
+                </div>
+                <div class="overflow-x-auto">
+                    <table class="min-w-full divide-y divide-slate-200 text-xs">
+                        <thead class="bg-slate-50 text-slate-600 font-semibold">
+                            <tr>
+                                <th class="px-4 py-3 text-left">Customer</th>
+                                <th class="px-4 py-3 text-left">Platform / Device</th>
+                                <th class="px-4 py-3 text-left">Status</th>
+                                <th class="px-4 py-3 text-left">Last Notified</th>
+                                <th class="px-4 py-3 text-right">Actions</th>
+                            </tr>
+                        </thead>
+                        <tbody class="divide-y divide-slate-100">
+                            @forelse ($customerDevices as $dev)
+                                <tr>
+                                    <td class="px-4 py-3 font-semibold text-[#092D55]">{{ $dev->user?->name }} ({{ $dev->user?->phone }})</td>
+                                    <td class="px-4 py-3">{{ strtoupper($dev->platform?->value ?? 'android') }} &middot; {{ $dev->device_name ?? $dev->device_id ?? 'Device #'.$dev->id }}</td>
+                                    <td class="px-4 py-3">
+                                        <span class="rounded-full px-2.5 py-0.5 text-[10px] font-bold {{ $dev->is_active ? 'bg-emerald-100 text-emerald-700' : 'bg-slate-100 text-slate-600' }}">
+                                            {{ $dev->is_active ? 'Active' : 'Disabled' }}
+                                        </span>
+                                    </td>
+                                    <td class="px-4 py-3 text-slate-500">{{ $dev->last_notified_at?->timezone('Asia/Kolkata')->format('d M Y, h:i A') ?? '—' }}</td>
+                                    <td class="px-4 py-3 text-right space-x-2">
+                                        <button type="button" wire:click="toggleDeviceStatus({{ $dev->id }})" class="font-semibold text-[#092D55] hover:underline cursor-pointer">
+                                            {{ $dev->is_active ? 'Disable' : 'Enable' }}
+                                        </button>
+                                        <button type="button" wire:click="removeDeviceToken({{ $dev->id }})" class="font-semibold text-rose-600 hover:underline cursor-pointer">Remove</button>
+                                    </td>
+                                </tr>
+                            @empty
+                                <tr><td colspan="5" class="px-4 py-6 text-center text-slate-400">No customer devices registered yet.</td></tr>
+                            @endforelse
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+
             <!-- Registered Partner Devices -->
             <div class="bg-white rounded-2xl border border-slate-200 overflow-hidden">
                 <div class="px-5 py-4 border-b border-slate-100">
@@ -253,83 +348,151 @@
             </div>
         </div>
     @elseif ($activeTab === 'send')
-        <div class="bg-white rounded-2xl border border-slate-200 p-6 max-w-3xl space-y-4">
+        @php
+            $previewImageUrl = $sendImage
+                ? $sendImage->temporaryUrl()
+                : ($sendExistingImagePath ? asset('storage/'.ltrim($sendExistingImagePath, '/')) : null);
+        @endphp
+        <div class="bg-white rounded-2xl border border-slate-200 p-6 max-w-4xl space-y-5">
             <h2 class="text-base font-bold text-[#092D55]">Send Notification</h2>
 
-            <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
+            <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
                 <div>
-                    <label class="block text-xs font-medium text-slate-600 mb-1">Target Audience</label>
-                    <select wire:model.live="recipientGroup" class="w-full rounded-lg border-slate-300 text-sm">
-                        <option value="selected">Selected Recipients</option>
-                        <option value="all_customers">All Customers</option>
-                        <option value="all_mistris">All Mistris</option>
-                    </select>
-                </div>
-                <div>
-                    <label class="block text-xs font-medium text-slate-600 mb-1">Channel</label>
-                    <select wire:model="sendChannel" class="w-full rounded-lg border-slate-300 text-sm">
-                        @foreach ($channels as $ch)
-                            <option value="{{ $ch['key'] }}">{{ $ch['label'] }} {{ $ch['operational'] ? '' : '(Config Pending)' }}</option>
+                    <label class="block text-xs font-medium text-slate-600 mb-1">Target Audience *</label>
+                    <select wire:model.live="recipientGroup" class="w-full rounded-lg border-slate-300 text-xs sm:text-sm">
+                        @foreach (\App\Services\Admin\NotificationManagementService::TARGET_AUDIENCES as $audKey => $audLabel)
+                            <option value="{{ $audKey }}">{{ $audLabel }}</option>
                         @endforeach
                     </select>
                 </div>
                 <div>
-                    <label class="block text-xs font-medium text-slate-600 mb-1">Type</label>
-                    <select wire:model="sendType" class="w-full rounded-lg border-slate-300 text-sm">
-                        @foreach (\App\Services\Admin\NotificationManagementService::TYPES as $t)
-                            <option value="{{ $t }}">{{ ucwords(str_replace('_', ' ', $t)) }}</option>
+                    <label class="block text-xs font-medium text-slate-600 mb-1">Target App *</label>
+                    <select wire:model="sendTargetApp" class="w-full rounded-lg border-slate-300 text-xs sm:text-sm">
+                        <option value="customer">Customer App</option>
+                        <option value="partner">Partner App</option>
+                        <option value="both">Both Customer &amp; Partner</option>
+                    </select>
+                </div>
+                <div>
+                    <label class="block text-xs font-medium text-slate-600 mb-1">Delivery Channel *</label>
+                    <select wire:model="sendChannel" class="w-full rounded-lg border-slate-300 text-xs sm:text-sm">
+                        @foreach (\App\Services\Admin\NotificationManagementService::ADMIN_SEND_CHANNELS as $chKey => $chLabel)
+                            <option value="{{ $chKey }}">{{ $chLabel }}</option>
+                        @endforeach
+                    </select>
+                </div>
+                <div>
+                    <label class="block text-xs font-medium text-slate-600 mb-1">Notification Type *</label>
+                    <select wire:model="sendType" class="w-full rounded-lg border-slate-300 text-xs sm:text-sm">
+                        @foreach (\App\Services\Admin\NotificationManagementService::ADMIN_SEND_TYPES as $tKey => $tLabel)
+                            <option value="{{ $tKey }}">{{ $tLabel }}</option>
                         @endforeach
                     </select>
                 </div>
             </div>
 
-            @if ($recipientGroup === 'selected')
+            @if (in_array($recipientGroup, ['selected_customers', 'selected_mistris'], true))
                 <div>
-                    <label class="block text-xs font-medium text-slate-600 mb-1">Select Recipients (Customers / Mistris)</label>
+                    <label class="block text-xs font-medium text-slate-600 mb-1">
+                        {{ $recipientGroup === 'selected_customers' ? 'Select Customers (Hold Ctrl/Cmd to select multiple)' : 'Select Partners / Mistris (Hold Ctrl/Cmd to select multiple)' }}
+                    </label>
                     <select wire:model="selectedRecipientIds" multiple size="5" class="w-full rounded-lg border-slate-300 text-xs">
-                        @foreach ($recipients as $r)
-                            <option value="{{ $r->id }}">{{ $r->name }} ({{ $r->getRoleNames()->implode(', ') }})</option>
+                        @foreach ($recipientGroup === 'selected_customers' ? $customersList : $mistrisList as $r)
+                            <option value="{{ $r->id }}">{{ $r->name }} ({{ $r->phone }})</option>
+                        @endforeach
+                    </select>
+                </div>
+            @elseif (in_array($recipientGroup, ['individual_customer', 'individual_mistri'], true))
+                <div>
+                    <label class="block text-xs font-medium text-slate-600 mb-1">
+                        {{ $recipientGroup === 'individual_customer' ? 'Select Individual Customer' : 'Select Individual Partner' }}
+                    </label>
+                    <select wire:model="individualRecipientId" class="w-full rounded-lg border-slate-300 text-xs sm:text-sm">
+                        <option value="">Choose recipient...</option>
+                        @foreach ($recipientGroup === 'individual_customer' ? $customersList : $mistrisList as $r)
+                            <option value="{{ $r->id }}">{{ $r->name }} ({{ $r->phone }})</option>
                         @endforeach
                     </select>
                 </div>
             @endif
 
-            <div>
-                <label class="block text-xs font-medium text-slate-600 mb-1">Load Template (Optional)</label>
-                <select wire:model.live="sendTemplateId" class="w-full rounded-lg border-slate-300 text-sm">
-                    <option value="">Custom Message</option>
-                    @foreach ($templates->where('is_active', true) as $tpl)
-                        <option value="{{ $tpl->id }}">{{ $tpl->title }} ({{ $tpl->key }})</option>
-                    @endforeach
-                </select>
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div>
+                    <label class="block text-xs font-medium text-slate-600 mb-1">Load Template (Optional)</label>
+                    <select wire:model.live="sendTemplateId" class="w-full rounded-lg border-slate-300 text-xs sm:text-sm">
+                        <option value="">Custom Message</option>
+                        @foreach ($templates->where('is_active', true) as $tpl)
+                            <option value="{{ $tpl->id }}">{{ $tpl->title }} ({{ $tpl->key }})</option>
+                        @endforeach
+                    </select>
+                </div>
+                <div>
+                    <label class="block text-xs font-medium text-slate-600 mb-1">Click Action / Deep Link (Optional)</label>
+                    <input type="text" wire:model="sendActionUrl" placeholder="https://mistrida.com/offers or /customer/dashboard" class="w-full rounded-lg border-slate-300 text-xs sm:text-sm" />
+                </div>
             </div>
 
             <div>
-                <label class="block text-xs font-medium text-slate-600 mb-1">Title</label>
+                <label class="block text-xs font-medium text-slate-600 mb-1">Title *</label>
                 <input type="text" wire:model="sendTitle" class="w-full rounded-lg border-slate-300 text-sm" />
+                @error('sendTitle') <span class="text-xs text-rose-600">{{ $message }}</span> @enderror
             </div>
 
             <div>
-                <label class="block text-xs font-medium text-slate-600 mb-1">Message</label>
+                <label class="block text-xs font-medium text-slate-600 mb-1">Message *</label>
                 <textarea wire:model="sendMessage" rows="3" class="w-full rounded-lg border-slate-300 text-sm"></textarea>
+                @error('sendMessage') <span class="text-xs text-rose-600">{{ $message }}</span> @enderror
+            </div>
+
+            {{-- Image & Banner Upload --}}
+            <div class="rounded-xl border border-dashed border-slate-300 bg-[#F8FAFC] p-4 space-y-3">
+                <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                    <div>
+                        <label class="block text-xs font-bold text-[#092D55]">Promotional Image / Banner (Optional)</label>
+                        <p class="text-[11px] text-slate-500">JPG, JPEG, PNG, or WEBP up to 5 MB. Included in In-App &amp; Firebase Big Picture Push.</p>
+                    </div>
+                    @if ($previewImageUrl)
+                        <button type="button" wire:click="removeSendImage" class="text-xs font-bold text-rose-600 hover:underline cursor-pointer">Remove Image</button>
+                    @endif
+                </div>
+                <input type="file" wire:model="sendImage" accept=".jpg,.jpeg,.png,.webp" class="w-full text-xs text-slate-600" />
+                @error('sendImage') <span class="text-xs text-rose-600">{{ $message }}</span> @enderror
+                @if ($previewImageUrl)
+                    <div class="pt-1">
+                        <img src="{{ $previewImageUrl }}" alt="Notification Banner Preview" class="max-h-44 rounded-xl border border-slate-200 object-cover shadow-xs" />
+                    </div>
+                @endif
             </div>
 
             <div class="flex gap-3">
-                <button type="button" wire:click="previewSend" class="rounded-lg bg-[#092D55] text-white px-4 py-2 text-xs font-semibold cursor-pointer">
+                <button type="button" wire:click="previewSend" class="rounded-lg bg-[#092D55] text-white px-5 py-2.5 text-xs font-semibold cursor-pointer">
                     Preview &amp; Confirm
                 </button>
             </div>
 
             @if ($showPreview)
-                <div class="rounded-xl bg-[#F4F7FB] border border-slate-300 p-4 space-y-2">
-                    <div class="text-xs font-bold text-[#092D55]">Preview ({{ strtoupper($sendChannel) }})</div>
-                    <div class="text-sm font-semibold">{{ $sendTitle }}</div>
-                    <div class="text-xs text-slate-700">{{ $sendMessage }}</div>
+                <div class="rounded-2xl bg-[#F4F7FB] border border-slate-300 p-5 space-y-3">
+                    <div class="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 pb-2">
+                        <div class="text-xs font-extrabold text-[#092D55]">Confirm Notification Broadcast</div>
+                        <div class="flex flex-wrap gap-1.5 text-[10px] font-bold uppercase">
+                            <span class="rounded-full bg-white px-2.5 py-0.5 border border-slate-200 text-[#092D55]">Audience: {{ \App\Services\Admin\NotificationManagementService::TARGET_AUDIENCES[$recipientGroup] ?? $recipientGroup }}</span>
+                            <span class="rounded-full bg-white px-2.5 py-0.5 border border-slate-200 text-[#092D55]">App: {{ $sendTargetApp }}</span>
+                            <span class="rounded-full bg-[#FFF1E6] px-2.5 py-0.5 text-[#FF6B00]">Channel: {{ \App\Services\Admin\NotificationManagementService::ADMIN_SEND_CHANNELS[$sendChannel] ?? $sendChannel }}</span>
+                        </div>
+                    </div>
+                    <div class="text-sm font-bold text-[#092D55]">{{ $sendTitle }}</div>
+                    <div class="text-xs text-slate-700 whitespace-pre-line">{{ $sendMessage }}</div>
+                    @if ($previewImageUrl)
+                        <img src="{{ $previewImageUrl }}" alt="Preview Banner" class="max-h-44 rounded-xl border border-slate-200 object-cover" />
+                    @endif
+                    @if ($sendActionUrl !== '')
+                        <div class="text-[11px] text-slate-500">Click Action: <span class="font-mono text-[#092D55]">{{ $sendActionUrl }}</span></div>
+                    @endif
                     <div class="flex gap-2 pt-2">
-                        <button type="button" wire:click="sendNotification" class="rounded-lg bg-[#FF7900] text-white px-4 py-2 text-xs font-semibold cursor-pointer">
+                        <button type="button" wire:click="sendNotification" class="rounded-lg bg-[#FF7900] hover:bg-[#e56d00] text-white px-5 py-2 text-xs font-bold cursor-pointer">
                             Confirm &amp; Send Now
                         </button>
-                        <button type="button" wire:click="$set('showPreview', false)" class="rounded-lg border border-slate-300 px-3 py-2 text-xs cursor-pointer">
+                        <button type="button" wire:click="$set('showPreview', false)" class="rounded-lg border border-slate-300 bg-white px-4 py-2 text-xs font-semibold cursor-pointer">
                             Cancel
                         </button>
                     </div>
@@ -436,6 +599,48 @@
                 </div>
             </div>
 
+            <!-- Registered Customer Devices -->
+            <div class="bg-white rounded-2xl border border-slate-200 overflow-hidden">
+                <div class="px-5 py-4 border-b border-slate-100">
+                    <h4 class="text-sm font-bold text-[#092D55]">Registered Customer Devices</h4>
+                </div>
+                <div class="overflow-x-auto">
+                    <table class="min-w-full divide-y divide-slate-200 text-xs">
+                        <thead class="bg-slate-50 text-slate-600 font-semibold">
+                            <tr>
+                                <th class="px-4 py-3 text-left">Customer</th>
+                                <th class="px-4 py-3 text-left">Platform / Device</th>
+                                <th class="px-4 py-3 text-left">Status</th>
+                                <th class="px-4 py-3 text-left">Last Notified</th>
+                                <th class="px-4 py-3 text-right">Actions</th>
+                            </tr>
+                        </thead>
+                        <tbody class="divide-y divide-slate-100">
+                            @forelse ($customerDevices as $dev)
+                                <tr>
+                                    <td class="px-4 py-3 font-semibold text-[#092D55]">{{ $dev->user?->name }} ({{ $dev->user?->phone }})</td>
+                                    <td class="px-4 py-3">{{ strtoupper($dev->platform?->value ?? 'android') }} &middot; {{ $dev->device_name ?? $dev->device_id ?? 'Device #'.$dev->id }}</td>
+                                    <td class="px-4 py-3">
+                                        <span class="rounded-full px-2.5 py-0.5 text-[10px] font-bold {{ $dev->is_active ? 'bg-emerald-100 text-emerald-700' : 'bg-slate-100 text-slate-600' }}">
+                                            {{ $dev->is_active ? 'Active' : 'Disabled' }}
+                                        </span>
+                                    </td>
+                                    <td class="px-4 py-3 text-slate-500">{{ $dev->last_notified_at?->timezone('Asia/Kolkata')->format('d M Y, h:i A') ?? '—' }}</td>
+                                    <td class="px-4 py-3 text-right space-x-2">
+                                        <button type="button" wire:click="toggleDeviceStatus({{ $dev->id }})" class="font-semibold text-[#092D55] hover:underline cursor-pointer">
+                                            {{ $dev->is_active ? 'Disable' : 'Enable' }}
+                                        </button>
+                                        <button type="button" wire:click="removeDeviceToken({{ $dev->id }})" class="font-semibold text-rose-600 hover:underline cursor-pointer">Remove</button>
+                                    </td>
+                                </tr>
+                            @empty
+                                <tr><td colspan="5" class="px-4 py-6 text-center text-slate-400">No customer devices registered yet.</td></tr>
+                            @endforelse
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+
             <!-- Registered Partner Devices -->
             <div class="bg-white rounded-2xl border border-slate-200 overflow-hidden">
                 <div class="px-5 py-4 border-b border-slate-100">
@@ -479,29 +684,70 @@
             </div>
         </div>
     @elseif ($activeTab === 'templates')
+        @php
+            $tplPreviewUrl = $tplImage
+                ? $tplImage->temporaryUrl()
+                : ($tplExistingImagePath ? asset('storage/'.ltrim($tplExistingImagePath, '/')) : null);
+        @endphp
         <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
             <div class="bg-white rounded-2xl border border-slate-200 p-5 space-y-3">
                 <h3 class="text-sm font-bold text-[#092D55]">{{ $editingTemplateId ? 'Edit Template' : 'Create Template' }}</h3>
                 <form wire:submit="saveTemplate" class="space-y-3">
                     <div>
                         <label class="block text-xs font-medium text-slate-600 mb-1">Template Key</label>
-                        <input type="text" wire:model="tplKey" placeholder="booking_confirmed" class="w-full rounded-lg border-slate-300 text-xs" />
+                        <input type="text" wire:model="tplKey" placeholder="promo_diwali_offer" class="w-full rounded-lg border-slate-300 text-xs" />
                     </div>
                     <div>
                         <label class="block text-xs font-medium text-slate-600 mb-1">Title</label>
                         <input type="text" wire:model="tplTitle" class="w-full rounded-lg border-slate-300 text-xs" />
                     </div>
-                    <div>
-                        <label class="block text-xs font-medium text-slate-600 mb-1">Channel</label>
-                        <select wire:model="tplChannel" class="w-full rounded-lg border-slate-300 text-xs">
-                            @foreach (\App\Services\Admin\NotificationManagementService::CHANNELS as $ch)
-                                <option value="{{ $ch }}">{{ strtoupper($ch) }}</option>
-                            @endforeach
-                        </select>
+                    <div class="grid grid-cols-2 gap-2">
+                        <div>
+                            <label class="block text-xs font-medium text-slate-600 mb-1">Channel</label>
+                            <select wire:model="tplChannel" class="w-full rounded-lg border-slate-300 text-xs">
+                                @foreach (\App\Services\Admin\NotificationManagementService::ADMIN_SEND_CHANNELS as $chKey => $chLabel)
+                                    <option value="{{ $chKey }}">{{ $chLabel }}</option>
+                                @endforeach
+                            </select>
+                        </div>
+                        <div>
+                            <label class="block text-xs font-medium text-slate-600 mb-1">Type</label>
+                            <select wire:model="tplNotificationType" class="w-full rounded-lg border-slate-300 text-xs">
+                                @foreach (\App\Services\Admin\NotificationManagementService::ADMIN_SEND_TYPES as $tKey => $tLabel)
+                                    <option value="{{ $tKey }}">{{ $tLabel }}</option>
+                                @endforeach
+                            </select>
+                        </div>
+                    </div>
+                    <div class="grid grid-cols-2 gap-2">
+                        <div>
+                            <label class="block text-xs font-medium text-slate-600 mb-1">Target App</label>
+                            <select wire:model="tplTargetApp" class="w-full rounded-lg border-slate-300 text-xs">
+                                <option value="customer">Customer App</option>
+                                <option value="partner">Partner App</option>
+                                <option value="both">Both</option>
+                            </select>
+                        </div>
+                        <div>
+                            <label class="block text-xs font-medium text-slate-600 mb-1">Click Action / Deep Link</label>
+                            <input type="text" wire:model="tplActionUrl" placeholder="/offers" class="w-full rounded-lg border-slate-300 text-xs" />
+                        </div>
                     </div>
                     <div>
                         <label class="block text-xs font-medium text-slate-600 mb-1">Content (Supported: &#123;&#123;customer_name&#125;&#125;, &#123;&#123;booking_number&#125;&#125;, &#123;&#123;amount&#125;&#125;)</label>
                         <textarea wire:model="tplContent" rows="3" class="w-full rounded-lg border-slate-300 text-xs"></textarea>
+                    </div>
+                    <div class="space-y-2">
+                        <div class="flex items-center justify-between">
+                            <label class="block text-xs font-medium text-slate-600">Banner Image (Optional)</label>
+                            @if ($tplPreviewUrl)
+                                <button type="button" wire:click="removeTemplateImage" class="text-[11px] font-bold text-rose-600 hover:underline cursor-pointer">Remove</button>
+                            @endif
+                        </div>
+                        <input type="file" wire:model="tplImage" accept=".jpg,.jpeg,.png,.webp" class="w-full text-xs text-slate-600" />
+                        @if ($tplPreviewUrl)
+                            <img src="{{ $tplPreviewUrl }}" alt="Template Banner" class="max-h-28 rounded-lg border border-slate-200 object-cover" />
+                        @endif
                     </div>
                     <label class="inline-flex items-center gap-2 text-xs">
                         <input type="checkbox" wire:model="tplActive" class="rounded border-slate-300 text-[#FF7900]" />
@@ -516,8 +762,8 @@
                     <thead class="bg-slate-50 text-slate-600 font-semibold">
                         <tr>
                             <th class="px-4 py-3 text-left">Key / Title</th>
-                            <th class="px-4 py-3 text-left">Channel</th>
-                            <th class="px-4 py-3 text-left">Variables</th>
+                            <th class="px-4 py-3 text-left">Channel / Type</th>
+                            <th class="px-4 py-3 text-left">Banner</th>
                             <th class="px-4 py-3 text-right">Actions</th>
                         </tr>
                     </thead>
@@ -528,9 +774,19 @@
                                     <div class="font-semibold text-[#092D55]">{{ $tpl->title }}</div>
                                     <div class="font-mono text-[11px] text-slate-500">{{ $tpl->key }}</div>
                                 </td>
-                                <td class="px-4 py-3 uppercase">{{ $tpl->channel }}</td>
-                                <td class="px-4 py-3 font-mono text-[11px]">{{ implode(', ', $tpl->variables ?? []) ?: '—' }}</td>
+                                <td class="px-4 py-3">
+                                    <div class="uppercase font-semibold">{{ $tpl->channel }}</div>
+                                    <div class="text-[11px] text-slate-500">{{ ucwords(str_replace('_', ' ', $tpl->notification_type ?? 'general')) }}</div>
+                                </td>
+                                <td class="px-4 py-3">
+                                    @if ($tpl->imageUrl())
+                                        <img src="{{ $tpl->imageUrl() }}" alt="{{ $tpl->title }}" class="h-10 w-16 rounded object-cover border border-slate-200" />
+                                    @else
+                                        <span class="text-slate-400">Text only</span>
+                                    @endif
+                                </td>
                                 <td class="px-4 py-3 text-right space-x-2">
+                                    <button type="button" wire:click="useTemplate({{ $tpl->id }})" class="text-[#FF7900] hover:underline font-bold cursor-pointer">Use</button>
                                     <button type="button" wire:click="editTemplate({{ $tpl->id }})" class="text-[#092D55] hover:underline font-semibold cursor-pointer">Edit</button>
                                     <button type="button" wire:click="deleteTemplate({{ $tpl->id }})" class="text-rose-600 hover:underline font-semibold cursor-pointer">Delete</button>
                                 </td>
@@ -639,6 +895,48 @@
                         </div>
                         <button type="submit" class="rounded-xl bg-[#FF7900] text-white px-5 py-2.5 font-bold hover:bg-[#e56d00] cursor-pointer">Send Test Notification</button>
                     </form>
+                </div>
+            </div>
+
+            <!-- Registered Customer Devices -->
+            <div class="bg-white rounded-2xl border border-slate-200 overflow-hidden">
+                <div class="px-5 py-4 border-b border-slate-100">
+                    <h4 class="text-sm font-bold text-[#092D55]">Registered Customer Devices</h4>
+                </div>
+                <div class="overflow-x-auto">
+                    <table class="min-w-full divide-y divide-slate-200 text-xs">
+                        <thead class="bg-slate-50 text-slate-600 font-semibold">
+                            <tr>
+                                <th class="px-4 py-3 text-left">Customer</th>
+                                <th class="px-4 py-3 text-left">Platform / Device</th>
+                                <th class="px-4 py-3 text-left">Status</th>
+                                <th class="px-4 py-3 text-left">Last Notified</th>
+                                <th class="px-4 py-3 text-right">Actions</th>
+                            </tr>
+                        </thead>
+                        <tbody class="divide-y divide-slate-100">
+                            @forelse ($customerDevices as $dev)
+                                <tr>
+                                    <td class="px-4 py-3 font-semibold text-[#092D55]">{{ $dev->user?->name }} ({{ $dev->user?->phone }})</td>
+                                    <td class="px-4 py-3">{{ strtoupper($dev->platform?->value ?? 'android') }} &middot; {{ $dev->device_name ?? $dev->device_id ?? 'Device #'.$dev->id }}</td>
+                                    <td class="px-4 py-3">
+                                        <span class="rounded-full px-2.5 py-0.5 text-[10px] font-bold {{ $dev->is_active ? 'bg-emerald-100 text-emerald-700' : 'bg-slate-100 text-slate-600' }}">
+                                            {{ $dev->is_active ? 'Active' : 'Disabled' }}
+                                        </span>
+                                    </td>
+                                    <td class="px-4 py-3 text-slate-500">{{ $dev->last_notified_at?->timezone('Asia/Kolkata')->format('d M Y, h:i A') ?? '—' }}</td>
+                                    <td class="px-4 py-3 text-right space-x-2">
+                                        <button type="button" wire:click="toggleDeviceStatus({{ $dev->id }})" class="font-semibold text-[#092D55] hover:underline cursor-pointer">
+                                            {{ $dev->is_active ? 'Disable' : 'Enable' }}
+                                        </button>
+                                        <button type="button" wire:click="removeDeviceToken({{ $dev->id }})" class="font-semibold text-rose-600 hover:underline cursor-pointer">Remove</button>
+                                    </td>
+                                </tr>
+                            @empty
+                                <tr><td colspan="5" class="px-4 py-6 text-center text-slate-400">No customer devices registered yet.</td></tr>
+                            @endforelse
+                        </tbody>
+                    </table>
                 </div>
             </div>
 

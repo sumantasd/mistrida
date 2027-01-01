@@ -44,7 +44,7 @@
         </button>
 
         @if ($notifOpen)
-            <div class="absolute right-0 top-full mt-2 w-80 bg-white rounded-xl border border-slate-200 shadow-xl z-50">
+            <div class="fixed sm:absolute right-3 sm:right-0 top-16 sm:top-full sm:mt-2 w-[calc(100vw-1.5rem)] sm:w-80 max-w-[340px] bg-white rounded-xl border border-slate-200 shadow-xl z-50">
                 <div class="flex items-center justify-between px-4 py-2.5 border-b border-slate-100">
                     <span class="text-xs font-bold text-[#092D55]">Notifications ({{ $unreadCount }} unread)</span>
                     @if ($unreadCount > 0)

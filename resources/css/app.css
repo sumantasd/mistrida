@@ -107,3 +107,10 @@
         animation: none !important;
     }
 }
+
+/* Hide breadcrumbs globally on mobile / WebView (< 1024px) for native app feel */
+@media (max-width: 1023px) {
+    nav[aria-label='Breadcrumb'] {
+        display: none !important;
+    }
+}

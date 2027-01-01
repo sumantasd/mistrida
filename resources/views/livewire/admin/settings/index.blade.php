@@ -10,6 +10,8 @@
     <div class="bg-white rounded-2xl border border-slate-200 p-4 flex flex-wrap gap-2">
         @foreach ([
             'general' => 'General',
+            'business_info' => 'Global Business Information',
+            'social_media' => 'Social Media Settings',
             'booking' => 'Booking',
             'auth_otp' => 'Authentication & OTP',
             'integrations' => 'Integrations',
@@ -79,6 +81,126 @@
                 <button type="submit" class="rounded-lg bg-[#FF7900] hover:bg-[#e56c00] text-white font-semibold px-5 py-2 text-sm cursor-pointer">
                     Save General Settings
                 </button>
+            </form>
+        </div>
+    @elseif ($activeTab === 'business_info')
+        @php
+            $previewCountry = str_starts_with(trim($phoneCountryCode), '+') ? trim($phoneCountryCode) : '+'.trim($phoneCountryCode);
+            $previewDigits = preg_replace('/\D+/', '', $phoneNumber) ?: '';
+            $previewIntl = trim($previewCountry.' '.$previewDigits);
+            $previewTel = 'tel:'.(preg_replace('/[^+\d]/', '', $previewIntl) ?: '+917029737769');
+            $previewAddress = implode(', ', array_values(array_filter([$addressLine, $areaLocality, $city, $district, $state, $country], fn ($v) => trim((string) $v) !== ''))).($pinCode !== '' ? ' – PIN '.trim($pinCode) : '');
+        @endphp
+        <div class="bg-white rounded-2xl border border-slate-200 p-6 max-w-4xl space-y-6">
+            <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-100 pb-4">
+                <div>
+                    <h2 class="text-base font-bold text-[#092D55]">Global Business Information</h2>
+                    <p class="text-xs text-slate-500">Single source of truth for Mistrida Technologies public phone, email, and address across header, footer, contact page, and all legal documents.</p>
+                </div>
+                @if (! $editingBusinessInfo)
+                    <button type="button" wire:click="startEditBusinessInfo" class="rounded-xl bg-[#092D55] hover:bg-[#061F35] text-white font-semibold px-4 py-2 text-xs cursor-pointer shrink-0">
+                        Edit Contact Information
+                    </button>
+                @endif
+            </div>
+
+            <div class="grid grid-cols-1 md:grid-cols-3 gap-4 bg-[#F4F7FB] border border-slate-200 rounded-xl p-4 text-xs">
+                <div>
+                    <p class="font-bold uppercase tracking-wider text-slate-400 text-[10px]">International Phone &amp; Link</p>
+                    <p class="font-bold text-[#092D55] mt-1">{{ $previewIntl }}</p>
+                    <p class="text-slate-500 font-mono text-[11px] mt-0.5">{{ $previewTel }}</p>
+                </div>
+                <div>
+                    <p class="font-bold uppercase tracking-wider text-slate-400 text-[10px]">Official Email &amp; Link</p>
+                    <p class="font-bold text-[#092D55] mt-1">{{ $businessEmail }}</p>
+                    <p class="text-slate-500 font-mono text-[11px] mt-0.5">mailto:{{ $businessEmail }}</p>
+                </div>
+                <div>
+                    <p class="font-bold uppercase tracking-wider text-slate-400 text-[10px]">Full Formatted Address</p>
+                    <p class="font-semibold text-[#092D55] mt-1 leading-relaxed">{{ $previewAddress }}</p>
+                </div>
+            </div>
+
+            <form wire:submit="saveBusinessInfo" class="space-y-5">
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    <div>
+                        <label class="block text-xs font-medium text-slate-600 mb-1">Business Name</label>
+                        <input type="text" wire:model.live="businessName" @disabled(! $editingBusinessInfo) class="w-full rounded-lg border-slate-300 text-sm disabled:bg-slate-50" />
+                        @error('business_name') <span class="text-xs text-rose-600">{{ $message }}</span> @enderror
+                    </div>
+                    <div>
+                        <label class="block text-xs font-medium text-slate-600 mb-1">Official Website URL</label>
+                        <input type="url" wire:model.live="websiteUrl" @disabled(! $editingBusinessInfo) class="w-full rounded-lg border-slate-300 text-sm disabled:bg-slate-50" />
+                        @error('website_url') <span class="text-xs text-rose-600">{{ $message }}</span> @enderror
+                    </div>
+                    <div>
+                        <label class="block text-xs font-medium text-slate-600 mb-1">Country Code</label>
+                        <input type="text" wire:model.live="phoneCountryCode" @disabled(! $editingBusinessInfo) placeholder="+91" class="w-full rounded-lg border-slate-300 text-sm disabled:bg-slate-50" />
+                        @error('phone_country_code') <span class="text-xs text-rose-600">{{ $message }}</span> @enderror
+                    </div>
+                    <div>
+                        <label class="block text-xs font-medium text-slate-600 mb-1">Business Phone Number</label>
+                        <input type="text" wire:model.live="phoneNumber" @disabled(! $editingBusinessInfo) placeholder="7029737769" class="w-full rounded-lg border-slate-300 text-sm disabled:bg-slate-50" />
+                        @error('phone_number') <span class="text-xs text-rose-600">{{ $message }}</span> @enderror
+                    </div>
+                    <div class="sm:col-span-2">
+                        <label class="block text-xs font-medium text-slate-600 mb-1">Official Business Email Address</label>
+                        <input type="email" wire:model.live="businessEmail" @disabled(! $editingBusinessInfo) placeholder="support@mistrida.com" class="w-full rounded-lg border-slate-300 text-sm disabled:bg-slate-50" />
+                        @error('email') <span class="text-xs text-rose-600">{{ $message }}</span> @enderror
+                    </div>
+                    <div class="sm:col-span-2">
+                        <label class="block text-xs font-medium text-slate-600 mb-1">Address Line</label>
+                        <input type="text" wire:model.live="addressLine" @disabled(! $editingBusinessInfo) class="w-full rounded-lg border-slate-300 text-sm disabled:bg-slate-50" />
+                        @error('address_line') <span class="text-xs text-rose-600">{{ $message }}</span> @enderror
+                    </div>
+                    <div>
+                        <label class="block text-xs font-medium text-slate-600 mb-1">Area / Locality</label>
+                        <input type="text" wire:model.live="areaLocality" @disabled(! $editingBusinessInfo) class="w-full rounded-lg border-slate-300 text-sm disabled:bg-slate-50" />
+                    </div>
+                    <div>
+                        <label class="block text-xs font-medium text-slate-600 mb-1">City</label>
+                        <input type="text" wire:model.live="city" @disabled(! $editingBusinessInfo) class="w-full rounded-lg border-slate-300 text-sm disabled:bg-slate-50" />
+                        @error('city') <span class="text-xs text-rose-600">{{ $message }}</span> @enderror
+                    </div>
+                    <div>
+                        <label class="block text-xs font-medium text-slate-600 mb-1">District</label>
+                        <input type="text" wire:model.live="district" @disabled(! $editingBusinessInfo) class="w-full rounded-lg border-slate-300 text-sm disabled:bg-slate-50" />
+                    </div>
+                    <div>
+                        <label class="block text-xs font-medium text-slate-600 mb-1">State</label>
+                        <input type="text" wire:model.live="state" @disabled(! $editingBusinessInfo) class="w-full rounded-lg border-slate-300 text-sm disabled:bg-slate-50" />
+                        @error('state') <span class="text-xs text-rose-600">{{ $message }}</span> @enderror
+                    </div>
+                    <div>
+                        <label class="block text-xs font-medium text-slate-600 mb-1">Country</label>
+                        <input type="text" wire:model.live="country" @disabled(! $editingBusinessInfo) class="w-full rounded-lg border-slate-300 text-sm disabled:bg-slate-50" />
+                        @error('country') <span class="text-xs text-rose-600">{{ $message }}</span> @enderror
+                    </div>
+                    <div>
+                        <label class="block text-xs font-medium text-slate-600 mb-1">PIN Code</label>
+                        <input type="text" wire:model.live="pinCode" @disabled(! $editingBusinessInfo) class="w-full rounded-lg border-slate-300 text-sm disabled:bg-slate-50" />
+                        @error('pin_code') <span class="text-xs text-rose-600">{{ $message }}</span> @enderror
+                    </div>
+                </div>
+
+                @if ($editingBusinessInfo)
+                    <label class="flex items-start gap-2.5 text-xs text-slate-700 bg-amber-50 border border-amber-200 rounded-xl p-3">
+                        <input type="checkbox" wire:model="confirmBusinessInfoSave" class="mt-0.5" />
+                        <span>I confirm updating these global business contact details will immediately update the website, contact pages, and all legal documents (customer/partner personal records remain untouched).</span>
+                    </label>
+
+                    <div class="flex flex-wrap items-center gap-3">
+                        <button type="submit" class="rounded-lg bg-[#FF7900] hover:bg-[#e56c00] text-white font-semibold px-5 py-2 text-sm cursor-pointer">
+                            Save Changes
+                        </button>
+                        <button type="button" wire:click="resetBusinessInfoToSaved" class="rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold px-4 py-2 text-sm cursor-pointer">
+                            Reset to Saved Values
+                        </button>
+                        <button type="button" wire:click="cancelEditBusinessInfo" class="rounded-lg border border-slate-300 hover:bg-slate-50 text-slate-600 font-semibold px-4 py-2 text-sm cursor-pointer">
+                            Cancel
+                        </button>
+                    </div>
+                @endif
             </form>
         </div>
     @elseif ($activeTab === 'booking')
@@ -242,7 +364,7 @@
                 </div>
             </div>
         </div>
-    @else
+    @elseif ($activeTab === 'integrations')
         <div class="space-y-8">
             {{-- 1. Authentication Providers (Single Source of Truth) --}}
             <section class="space-y-4">
@@ -415,6 +537,47 @@
                     </div>
                 </section>
             @endforeach
+        </div>
+    @elseif ($activeTab === 'social_media')
+        <div class="bg-white rounded-2xl border border-slate-200 p-6 max-w-4xl space-y-6">
+            <div class="border-b border-slate-100 pb-4">
+                <h2 class="text-base font-bold text-[#092D55]">Global Social Media Settings</h2>
+                <p class="text-xs text-slate-500">Manage official Mistri Da social media URLs and visibility from one place. Updates automatically reflect across the Header, Footer, Contact Us, and About Us pages.</p>
+            </div>
+
+            <form wire:submit="saveSocialMedia" class="space-y-4">
+                <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+                    @foreach (\App\Services\Admin\WebsiteCmsService::SOCIAL_PLATFORMS as $pKey => $pMeta)
+                        <div class="rounded-xl border border-slate-200 bg-[#F8FAFC] p-4 space-y-2.5">
+                            <div class="flex items-center justify-between gap-2">
+                                <span class="text-xs font-extrabold text-[#092D55]">{{ $pMeta['name'] }}</span>
+                                <label class="inline-flex items-center gap-2 text-xs font-semibold text-slate-700 cursor-pointer">
+                                    <input type="checkbox" wire:model.live="socialForms.{{ $pKey }}.enabled" class="rounded border-slate-300 text-[#FF7900] focus:ring-[#FF7900]" />
+                                    <span>Enabled</span>
+                                </label>
+                            </div>
+                            <div>
+                                <label class="block text-[11px] font-medium text-slate-600 mb-1">Profile / Channel URL</label>
+                                <input type="url" wire:model.live.debounce.300ms="socialForms.{{ $pKey }}.url" placeholder="https://..." class="w-full rounded-lg border-slate-300 bg-white text-xs" />
+                                @error("socialForms.{$pKey}.url") <span class="text-xs text-rose-600">{{ $message }}</span> @enderror
+                            </div>
+                        </div>
+                    @endforeach
+                </div>
+
+                <div class="rounded-xl border border-slate-200 bg-white p-4 space-y-2">
+                    <p class="text-xs font-bold text-[#092D55]">Live Icon Preview (Enabled &amp; Valid URLs)</p>
+                    @if ($previewSocialLinks !== [])
+                        <x-social-links variant="card" :links="$previewSocialLinks" />
+                    @else
+                        <p class="text-xs text-slate-500">No enabled social media links configured yet.</p>
+                    @endif
+                </div>
+
+                <button type="submit" class="rounded-lg bg-[#FF7900] hover:bg-[#e56c00] text-white font-semibold px-5 py-2 text-sm cursor-pointer">
+                    Save Social Media Settings
+                </button>
+            </form>
         </div>
     @endif
 </div>

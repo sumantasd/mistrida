@@ -148,7 +148,7 @@
 
         {{-- DESKTOP PROFILE DASHBOARD (>= 1024px) --}}
         <div class="hidden lg:block max-w-[1220px] mx-auto px-6 lg:px-8 py-8 space-y-7">
-            <nav class="text-xs text-[#64748B] flex items-center gap-1.5" aria-label="Breadcrumb">
+            <nav class="hidden lg:flex text-xs text-[#64748B] items-center gap-1.5" aria-label="Breadcrumb">
                 <a href="{{ route('website.home') }}" class="hover:text-[#0A2540]">Home</a>
                 <span>&gt;</span>
                 <span class="text-[#0A2540] font-semibold">My Profile</span>

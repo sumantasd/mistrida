@@ -220,7 +220,7 @@ class Section4PartnerPortalTest extends TestCase
         $this->actingAs($customer)->get('/partner/bookings')->assertForbidden();
 
         // Partner blocked from admin panel
-        $this->actingAs($partner)->get('/admin')->assertForbidden();
+        $this->actingAs($partner)->get('/md-control-center')->assertForbidden();
 
         // Partner OTP login
         $login = Livewire::test(Login::class)

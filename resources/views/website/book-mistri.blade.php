@@ -3,7 +3,7 @@
 @section('content')
     <div class="bg-[#F8FAFC] border-t border-slate-100">
         <div class="max-w-[1280px] mx-auto px-4 sm:px-6 lg:px-8 pt-5 pb-4 sm:py-10 space-y-6">
-            <nav aria-label="Breadcrumb" class="flex flex-wrap items-center gap-2 text-xs font-medium text-slate-500">
+            <nav aria-label="Breadcrumb" class="hidden lg:flex flex-wrap items-center gap-2 text-xs font-medium text-slate-500">
                 <a href="{{ route('website.home') }}" class="hover:text-[#FF7900] transition">Home</a>
                 <span>&gt;</span>
                 <a href="{{ route('website.services.mistris', $service->slug) }}" class="hover:text-[#FF7900] transition">{{ $service->name }}</a>

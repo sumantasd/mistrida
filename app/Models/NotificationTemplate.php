@@ -15,8 +15,12 @@ class NotificationTemplate extends Model
         'key',
         'title',
         'content',
+        'image_path',
         'variables',
         'channel',
+        'notification_type',
+        'action_url',
+        'target_app',
         'is_active',
         'created_by',
     ];
@@ -37,5 +41,16 @@ class NotificationTemplate extends Model
     public function deliveryLogs(): HasMany
     {
         return $this->hasMany(NotificationDeliveryLog::class, 'template_id');
+    }
+
+    public function imageUrl(): ?string
+    {
+        if (empty($this->image_path)) {
+            return null;
+        }
+
+        return str_starts_with($this->image_path, 'http')
+            ? $this->image_path
+            : asset('storage/'.ltrim($this->image_path, '/'));
     }
 }

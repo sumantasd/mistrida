@@ -301,42 +301,11 @@
             @endif
 
             @php
-                $topbarSocials = array_filter([
-                    'facebook' => (! empty($ws['facebook_visible']) && trim((string) ($ws['facebook_url'] ?? '')) !== '') ? trim((string) $ws['facebook_url']) : null,
-                    'instagram' => (! empty($ws['instagram_visible']) && trim((string) ($ws['instagram_url'] ?? '')) !== '') ? trim((string) $ws['instagram_url']) : null,
-                    'youtube' => (! empty($ws['youtube_visible']) && trim((string) ($ws['youtube_url'] ?? '')) !== '') ? trim((string) $ws['youtube_url']) : null,
-                    'linkedin' => (! empty($ws['linkedin_visible']) && trim((string) ($ws['linkedin_url'] ?? '')) !== '') ? trim((string) $ws['linkedin_url']) : null,
-                    'x' => (! empty($ws['x_visible']) && trim((string) ($ws['x_url'] ?? '')) !== '') ? trim((string) $ws['x_url']) : null,
-                ]);
+                $topbarSocials = app(\App\Services\Admin\WebsiteCmsService::class)->getActiveSocialLinks();
             @endphp
             @if ($topbarSocials !== [])
                 <span class="h-3 w-px bg-white/20"></span>
-                <div class="flex items-center gap-2" aria-label="Social Media">
-                    @foreach ($topbarSocials as $platform => $sUrl)
-                        @php
-                            $platformLabel = match ($platform) {
-                                'facebook' => 'Facebook',
-                                'instagram' => 'Instagram',
-                                'youtube' => 'YouTube',
-                                'linkedin' => 'LinkedIn',
-                                default => 'X',
-                            };
-                        @endphp
-                        <a href="{{ $sUrl }}" target="_blank" rel="noopener noreferrer" aria-label="{{ $platformLabel }}" title="{{ $platformLabel }}" class="w-6 h-6 rounded-full bg-white/10 hover:bg-[#FF6B00] text-white flex items-center justify-center transition">
-                            @if ($platform === 'facebook')
-                                <svg class="w-3.5 h-3.5" fill="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path d="M13.5 22v-8h2.7l.4-3h-3.1V9.1c0-.9.3-1.5 1.6-1.5h1.6V4.9c-.3 0-1.3-.1-2.4-.1-2.4 0-4 1.4-4 4.1V11H7.7v3h2.6v8h3.2z"/></svg>
-                            @elseif ($platform === 'instagram')
-                                <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="5"/><circle cx="12" cy="12" r="4"/><circle cx="17.5" cy="6.5" r="1" fill="currentColor" stroke="none"/></svg>
-                            @elseif ($platform === 'youtube')
-                                <svg class="w-3.5 h-3.5" fill="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path d="M21.5 7.5a2.7 2.7 0 00-1.9-1.9C17.9 5.1 12 5.1 12 5.1s-5.9 0-7.6.5A2.7 2.7 0 002.5 7.5 28 28 0 002 12a28 28 0 00.5 4.5 2.7 2.7 0 001.9 1.9c1.7.5 7.6.5 7.6.5s5.9 0 7.6-.5a2.7 2.7 0 001.9-1.9A28 28 0 0022 12a28 28 0 00-.5-4.5zM10 15V9l5 3-5 3z"/></svg>
-                            @elseif ($platform === 'linkedin')
-                                <svg class="w-3.5 h-3.5" fill="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path d="M6.9 8.5a1.9 1.9 0 110-3.8 1.9 1.9 0 010 3.8zM5.3 19.5V10h3.2v9.5H5.3zm5.2 0V10h3.1v1.3h.1c.4-.8 1.5-1.6 3.1-1.6 3.3 0 3.9 2.2 3.9 5v4.8h-3.2v-4.2c0-1 0-2.3-1.4-2.3s-1.6 1.1-1.6 2.2v4.3h-3.2z"/></svg>
-                            @else
-                                <svg class="w-3 h-3" fill="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path d="M18.2 3H21l-6.5 7.4L22 21h-5.9l-4.6-6-5.3 6H3.4l7-8L3 3h6l4.2 5.5L18.2 3zm-1 16.2h1.6L8 4.7H6.3l10.9 14.5z"/></svg>
-                            @endif
-                        </a>
-                    @endforeach
-                </div>
+                <x-social-links variant="topbar" :links="$topbarSocials" />
             @endif
         </div>
     </div>
@@ -454,6 +423,7 @@
                             @if (auth()->user()->hasRole('customer'))
                                 <a href="{{ route('customer.dashboard') }}" class="block px-4 py-2 font-semibold text-[#0A2540] hover:bg-[#FFF4E8] hover:text-[#FF6B00]">My Bookings</a>
                                 <a href="{{ route('customer.profile') }}" class="block px-4 py-2 text-slate-600 hover:bg-[#FFF4E8] hover:text-[#FF6B00]">Profile</a>
+                                <a href="{{ route('customer.safety-complaints') }}" class="block px-4 py-2 text-slate-600 hover:bg-[#FFF4E8] hover:text-[#FF6B00] {{ request()->routeIs('customer.safety-complaints*') ? 'bg-[#FFF4E8] text-[#FF6B00] font-semibold' : '' }}">Safety &amp; Complaints</a>
                             @elseif (auth()->user()->hasRole('mistri'))
                                 <a href="{{ route('partner.dashboard') }}" class="block px-4 py-2 font-semibold text-[#0A2540] hover:bg-[#FFF4E8] hover:text-[#FF6B00]">Partner Portal</a>
                             @else
@@ -685,8 +655,22 @@
                             ['label' => 'How It Works', 'url' => route('website.page', 'how-it-works'), 'active' => request()->is('how-it-works'), 'icon' => 'layers'],
                             ['label' => 'About Mistri Da', 'url' => route('website.page', 'about-us'), 'active' => request()->is('about-us'), 'icon' => 'info'],
                             ['label' => 'Contact Us', 'url' => route('website.contact'), 'active' => request()->routeIs('website.contact'), 'icon' => 'mail'],
-                            ['label' => 'Help & Support', 'url' => route('website.page', 'faq'), 'active' => request()->is('faq'), 'icon' => 'help'],
                         ];
+
+                        $helpSubLinks = [
+                            ['label' => 'FAQ', 'url' => route('website.page', 'faq'), 'active' => request()->is('faq')],
+                            ['label' => 'Help Center', 'url' => route('website.contact'), 'active' => request()->routeIs('website.contact')],
+                            ['label' => 'Raise a Support Ticket', 'url' => ($drawerUser && $drawerUser->hasRole('customer')) ? route('customer.dashboard') : $loginUrl, 'active' => false],
+                        ];
+                        $helpActive = request()->is('faq');
+
+                        $legalMenuSlugs = array_keys(\App\Services\Admin\WebsiteCmsService::LEGAL_PAGES);
+                        $legalMenuActive = collect($legalMenuSlugs)->contains(fn (string $s): bool => request()->is($s));
+                        $publishedLegalTitles = \App\Models\CmsPage::query()
+                            ->whereIn('slug', $legalMenuSlugs)
+                            ->where('status', 'published')
+                            ->pluck('title', 'slug')
+                            ->all();
                     @endphp
 
                     @foreach ($drawerLinks as $dLink)
@@ -721,6 +705,8 @@
                                             <svg class="w-4.5 h-4.5" fill="none" stroke="currentColor" stroke-width="1.9" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path stroke-linecap="round" d="M12 16v-4m0-4h.01"/></svg>
                                         @elseif ($dLink['icon'] === 'mail')
                                             <svg class="w-4.5 h-4.5" fill="none" stroke="currentColor" stroke-width="1.9" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><path stroke-linecap="round" stroke-linejoin="round" d="M3 7l9 6 9-6"/></svg>
+                                        @elseif ($dLink['icon'] === 'shield_alert')
+                                            <svg class="w-4.5 h-4.5" fill="none" stroke="currentColor" stroke-width="1.9" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M12 3l7 3v5c0 4.97-2.99 8.84-7 10-4.01-1.16-7-5.03-7-10V6l7-3z"/><path stroke-linecap="round" stroke-linejoin="round" d="M12 8v4m0 4h.01"/></svg>
                                         @else
                                             <svg class="w-4.5 h-4.5" fill="none" stroke="currentColor" stroke-width="1.9" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path stroke-linecap="round" d="M9.5 9a2.5 2.5 0 015 0c0 1.5-2.5 2-2.5 3.5m0 3.5h.01"/></svg>
                                         @endif
@@ -745,6 +731,79 @@
                             </span>
                         </a>
                     @endforeach
+
+                    {{-- Help & Support Accordion --}}
+                    <details class="group" @if ($helpActive) open @endif>
+                        <summary class="list-none cursor-pointer select-none flex items-center justify-between gap-2.5 px-3.5 py-2.5 sm:py-3 transition {{ $helpActive ? 'bg-[#FFF1E6] text-[#FF6B00] font-bold' : 'text-[#0A2540] hover:bg-slate-50 active:bg-slate-100' }}">
+                            <span class="flex items-center gap-3 min-w-0">
+                                <span class="{{ $helpActive ? 'text-[#FF6B00]' : 'text-[#64748B]' }} shrink-0">
+                                    <svg class="w-4.5 h-4.5" fill="none" stroke="currentColor" stroke-width="1.9" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path stroke-linecap="round" d="M9.5 9a2.5 2.5 0 015 0c0 1.5-2.5 2-2.5 3.5m0 3.5h.01"/></svg>
+                                </span>
+                                <span class="truncate leading-tight">Help &amp; Support</span>
+                            </span>
+                            <svg class="w-4 h-4 text-slate-400 shrink-0 transition-transform duration-200 group-open:rotate-90" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M9 5l7 7-7 7"/></svg>
+                        </summary>
+                        <div class="bg-[#F8FAFC] border-t border-slate-100 py-1.5 px-3 space-y-0.5">
+                            @foreach ($helpSubLinks as $hLink)
+                                <a href="{{ $hLink['url'] }}" data-drawer-link class="flex items-center justify-between rounded-xl px-3 py-2 text-xs font-semibold transition {{ $hLink['active'] ? 'bg-[#FFF1E6] text-[#FF6B00] font-bold' : 'text-[#0A2540]/85 hover:bg-white hover:text-[#FF6B00]' }}">
+                                    <span class="truncate">{{ $hLink['label'] }}</span>
+                                    <svg class="w-3.5 h-3.5 text-slate-400 shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M9 5l7 7-7 7"/></svg>
+                                </a>
+                            @endforeach
+                        </div>
+                    </details>
+
+                    {{-- Legal & Policies Accordion --}}
+                    <details class="group" @if ($legalMenuActive) open @endif>
+                        <summary class="list-none cursor-pointer select-none flex items-center justify-between gap-2.5 px-3.5 py-2.5 sm:py-3 transition {{ $legalMenuActive ? 'bg-[#FFF1E6] text-[#FF6B00] font-bold' : 'text-[#0A2540] hover:bg-slate-50 active:bg-slate-100' }}">
+                            <span class="flex items-center gap-3 min-w-0">
+                                <span class="{{ $legalMenuActive ? 'text-[#FF6B00]' : 'text-[#64748B]' }} shrink-0">
+                                    <svg class="w-4.5 h-4.5" fill="none" stroke="currentColor" stroke-width="1.9" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M12 3l7 3v6c0 4.5-3 7.8-7 9-4-1.2-7-4.5-7-9V6l7-3z"/></svg>
+                                </span>
+                                <span class="truncate leading-tight tracking-wide">LEGAL &amp; POLICIES</span>
+                            </span>
+                            <svg class="w-4 h-4 text-slate-400 shrink-0 transition-transform duration-200 group-open:rotate-90" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M9 5l7 7-7 7"/></svg>
+                        </summary>
+                        <div class="bg-[#F8FAFC] border-t border-slate-100 py-1.5 px-3 space-y-0.5">
+                            @foreach (\App\Services\Admin\WebsiteCmsService::LEGAL_PAGES as $lSlug => $lMeta)
+                                @if (array_key_exists($lSlug, $publishedLegalTitles))
+                                    @php
+                                        $lTitle = $publishedLegalTitles[$lSlug] ?: $lMeta['title'];
+                                        $lActive = request()->is($lSlug);
+                                    @endphp
+                                    <a href="{{ route('website.page', $lSlug) }}" data-drawer-link class="flex items-center justify-between rounded-xl px-3 py-2 text-xs font-semibold transition {{ $lActive ? 'bg-[#FFF1E6] text-[#FF6B00] font-bold' : 'text-[#0A2540]/85 hover:bg-white hover:text-[#FF6B00]' }}">
+                                        <span class="truncate">{{ $lTitle }}</span>
+                                        <svg class="w-3.5 h-3.5 text-slate-400 shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M9 5l7 7-7 7"/></svg>
+                                    </a>
+                                @endif
+                            @endforeach
+                        </div>
+                    </details>
+
+                    @if ($drawerUser && $drawerUser->hasRole('customer'))
+                        @php $safetyActive = request()->routeIs('customer.safety-complaints*'); @endphp
+                        <a
+                            href="{{ route('customer.safety-complaints') }}"
+                            data-drawer-link
+                            class="relative flex items-center justify-between gap-2.5 px-3.5 py-2.5 sm:py-3 transition {{ $safetyActive ? 'bg-[#FFF1E6] text-[#FF6B00] font-bold' : 'text-[#0A2540] hover:bg-slate-50 active:bg-slate-100' }}"
+                        >
+                            @if ($safetyActive)
+                                <span class="absolute left-0 top-1.5 bottom-1.5 w-1 rounded-r-full bg-[#FF6B00]" aria-hidden="true"></span>
+                            @endif
+                            <span class="flex items-center gap-3 min-w-0">
+                                <span class="{{ $safetyActive ? 'text-[#FF6B00]' : 'text-[#64748B]' }} shrink-0">
+                                    <svg class="w-4.5 h-4.5" fill="none" stroke="currentColor" stroke-width="1.9" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M12 3l7 3v5c0 4.97-2.99 8.84-7 10-4.01-1.16-7-5.03-7-10V6l7-3z"/><path stroke-linecap="round" stroke-linejoin="round" d="M12 8v4m0 4h.01"/></svg>
+                                </span>
+                                <span class="min-w-0">
+                                    <span class="block truncate leading-tight">Safety &amp; Complaints</span>
+                                    <span class="block text-[10px] font-medium text-[#64748B] truncate leading-tight mt-0.5">Report Misconduct / Safety Issue</span>
+                                </span>
+                            </span>
+                            @if (! $safetyActive)
+                                <svg class="w-4 h-4 text-slate-400 shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M9 5l7 7-7 7"/></svg>
+                            @endif
+                        </a>
+                    @endif
                 </nav>
             </div>
 

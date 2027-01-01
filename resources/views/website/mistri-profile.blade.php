@@ -10,7 +10,7 @@
 
 <div class="bg-[#F8FAFC] border-t border-slate-100 pb-20 lg:pb-0">
     <div class="max-w-[1280px] mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-10 space-y-7">
-        <nav aria-label="Breadcrumb" class="flex flex-wrap items-center gap-2 text-xs font-medium text-slate-500">
+        <nav aria-label="Breadcrumb" class="hidden lg:flex flex-wrap items-center gap-2 text-xs font-medium text-slate-500">
             <a href="{{ route('website.home') }}" class="hover:text-[#FF7900] transition">Home</a>
             <span>&gt;</span>
             <a href="{{ route('website.services') }}" class="hover:text-[#FF7900] transition">Services</a>

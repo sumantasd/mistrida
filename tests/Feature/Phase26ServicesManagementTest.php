@@ -37,7 +37,7 @@ class Phase26ServicesManagementTest extends TestCase
     {
         foreach (['categories', 'subcategories', '', 'pricing', 'addons', 'faqs'] as $path) {
             $url = $path === '' ? '/admin/services' : "/admin/services/{$path}";
-            $this->get($url)->assertRedirect('/admin/login');
+            $this->get($url)->assertRedirect('/md-control-center/login');
         }
 
         $staff = $this->createAdmin('staff', 'staff.srv@example.test');

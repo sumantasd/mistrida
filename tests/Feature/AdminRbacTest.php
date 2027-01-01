@@ -27,7 +27,7 @@ class AdminRbacTest extends TestCase
 
     public function test_guest_and_unauthorized_users_cannot_access_roles_management(): void
     {
-        $this->get('/admin/roles')->assertRedirect('/admin/login');
+        $this->get('/admin/roles')->assertRedirect('/md-control-center/login');
 
         $customer = User::create([
             'name' => 'Customer',

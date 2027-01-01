@@ -36,7 +36,7 @@ class Phase251MistriOperationsTest extends TestCase
     public function test_unauthorized_users_cannot_access_mistri_submenu_routes(): void
     {
         foreach (['categories', 'skills', 'availability', 'service-areas', 'performance'] as $sub) {
-            $this->get("/admin/mistris/{$sub}")->assertRedirect('/admin/login');
+            $this->get("/admin/mistris/{$sub}")->assertRedirect('/md-control-center/login');
         }
 
         $staff = $this->createAdmin('staff', 'plain.staff.251@example.test');

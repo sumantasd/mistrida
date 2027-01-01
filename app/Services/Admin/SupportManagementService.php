@@ -36,6 +36,32 @@ class SupportManagementService
         'other' => 'Other',
     ];
 
+    public const SAFETY_CATEGORIES = [
+        'misbehaviour' => 'Misbehaviour / Abusive Language',
+        'threats_harassment' => 'Threats or Harassment',
+        'inappropriate_conduct' => 'Inappropriate Conduct',
+        'physical_assault' => 'Physical Assault / Safety Concern',
+        'unsafe_situation' => 'Unsafe Situation',
+        'theft_fraud' => 'Theft / Fraud',
+        'property_damage' => 'Property Damage',
+        'other_misconduct' => 'Other Misconduct',
+    ];
+
+    public const SAFETY_STATUSES = [
+        'pending' => 'Pending',
+        'under_review' => 'Under Review',
+        'additional_info_required' => 'Additional Information Required',
+        'resolved' => 'Resolved',
+        'rejected' => 'Rejected',
+    ];
+
+    private const SAFETY_MEDIA_MIME = [
+        'image/jpeg', 'image/png', 'image/webp',
+        'video/mp4', 'video/quicktime', 'video/webm',
+    ];
+
+    private const SAFETY_MEDIA_EXT = ['jpg', 'jpeg', 'png', 'webp', 'mp4', 'mov', 'webm'];
+
     public const PRIORITIES = ['low', 'medium', 'high', 'urgent'];
 
     public const STATUSES = ['open', 'in_progress', 'waiting_for_user', 'waiting_for_admin', 'resolved', 'closed'];
@@ -416,16 +442,21 @@ class SupportManagementService
     public function paginateAdminTickets(array $filters = [], int $perPage = 15): LengthAwarePaginator
     {
         $query = SupportTicket::query()
-            ->with(['user:id,name,phone', 'assignee:id,name', 'booking:id,booking_number'])
+            ->with(['user:id,name,phone', 'reportedUser:id,name,phone', 'assignee:id,name', 'booking:id,booking_number'])
             ->latest('id');
 
         if (($search = trim((string) ($filters['search'] ?? ''))) !== '') {
             $query->where(function ($q) use ($search) {
                 $q->where('ticket_number', 'like', "%{$search}%")
+                    ->orWhere('complaint_code', 'like', "%{$search}%")
                     ->orWhere('subject', 'like', "%{$search}%")
                     ->orWhereHas('user', fn ($uq) => $uq->where('name', 'like', "%{$search}%")->orWhere('phone', 'like', "%{$search}%"))
                     ->orWhereHas('booking', fn ($bq) => $bq->where('booking_number', 'like', "%{$search}%"));
             });
+        }
+
+        if (! empty($filters['safety_only'])) {
+            $query->where('is_safety_complaint', true);
         }
 
         if (($status = trim((string) ($filters['status'] ?? ''))) !== '') {
@@ -510,8 +541,12 @@ class SupportManagementService
     /**
      * @param  list<UploadedFile>  $attachments
      */
-    protected function storeAttachments(SupportTicket $ticket, SupportTicketMessage $message, User $uploader, array $attachments): void
+    protected function storeAttachments(SupportTicket $ticket, SupportTicketMessage $message, User $uploader, array $attachments, bool $allowVideo = false): void
     {
+        $allowedMime = $allowVideo ? self::SAFETY_MEDIA_MIME : self::ALLOWED_MIME;
+        $allowedExt = $allowVideo ? self::SAFETY_MEDIA_EXT : self::ALLOWED_EXT;
+        $maxBytes = $allowVideo ? 20 * 1024 * 1024 : 5 * 1024 * 1024;
+
         foreach ($attachments as $file) {
             if (! $file instanceof UploadedFile) {
                 continue;
@@ -521,15 +556,19 @@ class SupportManagementService
             $ext = strtolower($file->getClientOriginalExtension());
             $size = (int) $file->getSize();
 
-            if (! in_array($mime, self::ALLOWED_MIME, true) || ! in_array($ext, self::ALLOWED_EXT, true)) {
+            if (! in_array($mime, $allowedMime, true) || ! in_array($ext, $allowedExt, true)) {
                 throw ValidationException::withMessages([
-                    'attachments' => 'Attachments must be JPG, PNG, WEBP, or PDF files.',
+                    'attachments' => $allowVideo
+                        ? 'Evidence must be JPG, PNG, WEBP, MP4, MOV, or WEBM files.'
+                        : 'Attachments must be JPG, PNG, WEBP, or PDF files.',
                 ]);
             }
 
-            if ($size > 5 * 1024 * 1024) {
+            if ($size > $maxBytes) {
                 throw ValidationException::withMessages([
-                    'attachments' => 'Each attachment must not exceed 5 MB.',
+                    'attachments' => $allowVideo
+                        ? 'Each evidence file must not exceed 20 MB.'
+                        : 'Each attachment must not exceed 5 MB.',
                 ]);
             }
 
@@ -573,6 +612,285 @@ class SupportManagementService
         do {
             $candidate = sprintf('SUP-%s-%s', now()->format('Ymd'), strtoupper(Str::random(6)));
         } while (SupportTicket::query()->where('ticket_number', $candidate)->exists());
+
+        return $candidate;
+    }
+
+    /**
+     * Return eligible bookings for Safety & Complaints for a Customer or Partner.
+     *
+     * @return \Illuminate\Database\Eloquent\Collection<int, Booking>
+     */
+    public function eligibleBookingsForSafetyComplaint(User $user)
+    {
+        $isPartner = $user->hasRole('mistri');
+
+        return Booking::query()
+            ->when($isPartner, fn ($q) => $q->where('mistri_id', $user->id)->whereNotNull('customer_id'))
+            ->when(! $isPartner, fn ($q) => $q->where('customer_id', $user->id)->whereNotNull('mistri_id'))
+            ->with(['customer:id,name', 'mistri:id,name'])
+            ->latest('id')
+            ->limit(50)
+            ->get();
+    }
+
+    /**
+     * Create a Safety & Misconduct complaint linked to an owned booking, identifying the other party server-side.
+     *
+     * @param  array<string, mixed>  $data
+     * @param  list<UploadedFile>  $attachments
+     */
+    public function createSafetyComplaint(User $complainant, array $data, array $attachments = []): SupportTicket
+    {
+        $category = (string) ($data['category'] ?? '');
+        if (! array_key_exists($category, self::SAFETY_CATEGORIES)) {
+            throw ValidationException::withMessages(['category' => 'Invalid safety complaint category.']);
+        }
+
+        $bookingId = (int) ($data['booking_id'] ?? 0);
+        if ($bookingId <= 0) {
+            throw ValidationException::withMessages(['booking_id' => 'Please select a valid booking.']);
+        }
+
+        $booking = Booking::query()->findOrFail($bookingId);
+        $isPartner = $complainant->hasRole('mistri');
+
+        if ($isPartner) {
+            if ((int) $booking->mistri_id !== (int) $complainant->id || ! $booking->customer_id) {
+                throw ValidationException::withMessages(['booking_id' => 'You can only report a complaint for your own assigned bookings.']);
+            }
+            $reportedUserId = (int) $booking->customer_id;
+            $reportedUserType = 'customer';
+            $userType = 'mistri';
+        } else {
+            if ((int) $booking->customer_id !== (int) $complainant->id || ! $booking->mistri_id) {
+                throw ValidationException::withMessages(['booking_id' => 'You can only report a complaint for your own bookings with an assigned partner.']);
+            }
+            $reportedUserId = (int) $booking->mistri_id;
+            $reportedUserType = 'mistri';
+            $userType = 'customer';
+        }
+
+        $idempotencyKey = trim((string) ($data['idempotency_key'] ?? '')) ?: null;
+        if ($idempotencyKey !== null && SupportTicket::query()->where('idempotency_key', $idempotencyKey)->exists()) {
+            throw ValidationException::withMessages(['idempotency_key' => 'Duplicate complaint submission blocked.']);
+        }
+
+        $description = trim((string) ($data['description'] ?? ''));
+        $recentDuplicate = SupportTicket::query()
+            ->where('user_id', $complainant->id)
+            ->where('booking_id', $booking->id)
+            ->where('is_safety_complaint', true)
+            ->where('category', $category)
+            ->where('created_at', '>=', now()->subMinutes(5))
+            ->exists();
+
+        if ($recentDuplicate) {
+            throw ValidationException::withMessages(['description' => 'A similar complaint for this booking was already submitted moments ago.']);
+        }
+
+        return DB::transaction(function () use ($complainant, $userType, $booking, $reportedUserId, $reportedUserType, $category, $description, $attachments, $idempotencyKey): SupportTicket {
+            $complaintCode = $this->generateComplaintCode();
+            $categoryLabel = self::SAFETY_CATEGORIES[$category];
+
+            $ticket = SupportTicket::query()->create([
+                'ticket_number' => $complaintCode,
+                'complaint_code' => $complaintCode,
+                'is_safety_complaint' => true,
+                'user_id' => $complainant->id,
+                'user_type' => $userType,
+                'booking_id' => $booking->id,
+                'reported_user_id' => $reportedUserId,
+                'reported_user_type' => $reportedUserType,
+                'category' => $category,
+                'priority' => in_array($category, ['physical_assault', 'threats_harassment', 'unsafe_situation'], true) ? 'urgent' : 'high',
+                'status' => 'open',
+                'safety_status' => 'pending',
+                'subject' => "{$categoryLabel} — {$booking->booking_number}",
+                'description' => $description,
+                'idempotency_key' => $idempotencyKey,
+            ]);
+
+            $msg = SupportTicketMessage::query()->create([
+                'support_ticket_id' => $ticket->id,
+                'sender_id' => $complainant->id,
+                'sender_type' => $userType,
+                'message' => $description,
+                'is_internal' => false,
+            ]);
+
+            $this->storeAttachments($ticket, $msg, $complainant, $attachments, allowVideo: true);
+
+            SupportTicketStatusHistory::query()->create([
+                'support_ticket_id' => $ticket->id,
+                'actor_id' => $complainant->id,
+                'from_status' => null,
+                'to_status' => 'pending',
+                'note' => 'Safety complaint submitted',
+                'created_at' => now(),
+            ]);
+
+            $this->notifyUser(
+                recipientId: $complainant->id,
+                title: "Safety Complaint {$complaintCode} Submitted",
+                message: "Your safety complaint ({$categoryLabel}) for booking {$booking->booking_number} has been received.",
+                sender: $complainant,
+                idempotencyKey: "safety_submit:{$ticket->id}"
+            );
+
+            $this->activityLogger->log(
+                action: 'safety_complaint.created',
+                summary: "Submitted safety complaint {$complaintCode} for booking {$booking->booking_number}",
+                actor: $complainant,
+                subject: $ticket,
+                newValues: ['complaint_code' => $complaintCode, 'category' => $category, 'reported_user_id' => $reportedUserId]
+            );
+
+            return $ticket->fresh(['booking:id,booking_number', 'reportedUser:id,name', 'attachments']);
+        });
+    }
+
+    public function updateSafetyStatus(
+        SupportTicket $ticket,
+        string $safetyStatus,
+        User $admin,
+        ?string $resolutionNotes = null,
+        ?string $internalNote = null
+    ): SupportTicket {
+        if (! array_key_exists($safetyStatus, self::SAFETY_STATUSES)) {
+            throw ValidationException::withMessages(['safety_status' => 'Invalid safety complaint status.']);
+        }
+
+        $mappedStatus = match ($safetyStatus) {
+            'pending' => 'open',
+            'under_review' => 'in_progress',
+            'additional_info_required' => 'waiting_for_user',
+            'resolved' => 'resolved',
+            'rejected' => 'closed',
+        };
+
+        return DB::transaction(function () use ($ticket, $safetyStatus, $mappedStatus, $admin, $resolutionNotes, $internalNote): SupportTicket {
+            $locked = SupportTicket::query()->whereKey($ticket->id)->lockForUpdate()->firstOrFail();
+            $from = $locked->safety_status ?? $locked->status;
+
+            $updates = [
+                'safety_status' => $safetyStatus,
+                'status' => $mappedStatus,
+            ];
+
+            if ($resolutionNotes !== null && trim($resolutionNotes) !== '') {
+                $updates['resolution_notes'] = trim($resolutionNotes);
+            }
+
+            if ($safetyStatus === 'resolved') {
+                $updates['resolved_by'] = $admin->id;
+                $updates['resolved_at'] = now();
+            } elseif ($safetyStatus === 'rejected') {
+                $updates['closed_at'] = now();
+            }
+
+            $locked->update($updates);
+
+            if ($internalNote !== null && trim($internalNote) !== '') {
+                SupportTicketMessage::query()->create([
+                    'support_ticket_id' => $locked->id,
+                    'sender_id' => $admin->id,
+                    'sender_type' => 'admin',
+                    'message' => trim($internalNote),
+                    'is_internal' => true,
+                ]);
+            }
+
+            $hist = SupportTicketStatusHistory::query()->create([
+                'support_ticket_id' => $locked->id,
+                'actor_id' => $admin->id,
+                'from_status' => $from,
+                'to_status' => $safetyStatus,
+                'note' => $resolutionNotes ? Str::limit(trim($resolutionNotes), 240) : 'Status updated by Admin',
+                'created_at' => now(),
+            ]);
+
+            $code = $locked->complaint_code ?: $locked->ticket_number;
+            $label = self::SAFETY_STATUSES[$safetyStatus];
+            $msgBody = match ($safetyStatus) {
+                'additional_info_required' => "Additional information is requested for your complaint {$code}.",
+                'resolved' => "Your complaint {$code} has been resolved.".($locked->resolution_notes ? ' Remarks: '.Str::limit($locked->resolution_notes, 120) : ''),
+                'rejected' => "Your complaint {$code} was closed/rejected.".($locked->resolution_notes ? ' Remarks: '.Str::limit($locked->resolution_notes, 120) : ''),
+                default => "Your complaint {$code} status is now: {$label}.",
+            };
+
+            $this->notifyUser(
+                recipientId: $locked->user_id,
+                title: "Complaint {$code}: {$label}",
+                message: $msgBody,
+                sender: $admin,
+                idempotencyKey: "safety_status:{$locked->id}:{$hist->id}"
+            );
+
+            $this->activityLogger->log(
+                action: 'safety_complaint.status_updated',
+                summary: "Updated complaint {$code} to {$label}",
+                actor: $admin,
+                subject: $locked,
+                oldValues: ['safety_status' => $from],
+                newValues: ['safety_status' => $safetyStatus]
+            );
+
+            return $locked->fresh(['user:id,name', 'reportedUser:id,name', 'booking:id,booking_number', 'statusHistories.actor:id,name']);
+        });
+    }
+
+    public function restrictReportedPartyAccount(SupportTicket $ticket, User $admin, string $action, string $reason): void
+    {
+        if (! $ticket->reported_user_id) {
+            throw ValidationException::withMessages(['reported_user_id' => 'No reported party linked to this complaint.']);
+        }
+
+        $trimmed = trim($reason);
+        if ($trimmed === '') {
+            throw ValidationException::withMessages(['reason' => 'Action reason is required.']);
+        }
+
+        $reported = User::query()->findOrFail($ticket->reported_user_id);
+        $code = $ticket->complaint_code ?: $ticket->ticket_number;
+
+        if ($action === 'suspend') {
+            $reported->forceFill(['status' => \App\Enums\UserStatus::Suspended])->save();
+            $reported->tokens()->delete();
+        }
+
+        SupportTicketMessage::query()->create([
+            'support_ticket_id' => $ticket->id,
+            'sender_id' => $admin->id,
+            'sender_type' => 'admin',
+            'message' => strtoupper($action)." issued on reported party ({$reported->name}): {$trimmed}",
+            'is_internal' => true,
+        ]);
+
+        $this->notifyUser(
+            recipientId: $reported->id,
+            title: $action === 'suspend' ? 'Account Restricted' : 'Safety & Conduct Warning',
+            message: $action === 'suspend'
+                ? "Your account has been suspended following a safety review ({$code})."
+                : "You have received an official conduct warning following a safety review ({$code}): {$trimmed}",
+            sender: $admin,
+            idempotencyKey: "safety_action:{$ticket->id}:".Str::uuid()
+        );
+
+        $this->activityLogger->log(
+            action: "safety_complaint.{$action}",
+            summary: ucfirst($action)." issued on user #{$reported->id} for complaint {$code}",
+            actor: $admin,
+            subject: $ticket,
+            newValues: ['reported_user_id' => $reported->id, 'action' => $action, 'reason' => $trimmed]
+        );
+    }
+
+    protected function generateComplaintCode(): string
+    {
+        do {
+            $candidate = sprintf('CMP-%s-%s', now()->format('ymd'), strtoupper(Str::random(5)));
+        } while (SupportTicket::query()->where('complaint_code', $candidate)->orWhere('ticket_number', $candidate)->exists());
 
         return $candidate;
     }

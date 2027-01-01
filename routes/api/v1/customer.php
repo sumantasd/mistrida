@@ -7,6 +7,7 @@ use App\Http\Controllers\Api\V1\Customer\CustomerPaymentController;
 use App\Http\Controllers\Api\V1\Customer\CustomerProfileController;
 use App\Http\Controllers\Api\V1\Customer\CustomerReviewController;
 use App\Http\Controllers\Api\V1\Customer\CustomerWebViewSessionController;
+use App\Http\Controllers\Api\V1\SafetyComplaintController;
 use App\Http\Controllers\Api\V1\UserSupportController;
 use Illuminate\Support\Facades\Route;
 
@@ -83,5 +84,13 @@ Route::prefix('customer')
             Route::get('/attachments/{attachmentId}', [UserSupportController::class, 'streamAttachment'])->name('attachment');
             Route::get('/{ticketId}', [UserSupportController::class, 'show'])->name('show');
             Route::post('/{ticketId}/reply', [UserSupportController::class, 'reply'])->name('reply');
+        });
+
+        Route::prefix('safety-complaints')->name('safety-complaints.')->group(function () {
+            Route::get('/eligible-bookings', [SafetyComplaintController::class, 'eligibleBookings'])->name('eligible-bookings');
+            Route::get('/', [SafetyComplaintController::class, 'index'])->name('index');
+            Route::post('/', [SafetyComplaintController::class, 'store'])->name('store');
+            Route::get('/attachments/{attachmentId}', [SafetyComplaintController::class, 'streamAttachment'])->name('attachment');
+            Route::get('/{complaintId}', [SafetyComplaintController::class, 'show'])->name('show');
         });
     });

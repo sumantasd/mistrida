@@ -41,8 +41,12 @@ class FirebaseFcmService
             return false;
         }
 
+        $credState = $setting->readCredentialsSafely();
+        if ($credState['unreadable']) {
+            return false;
+        }
         $projectId = trim((string) ($setting->public_config['project_id'] ?? ''));
-        $creds = $setting->encrypted_credentials ?? [];
+        $creds = $credState['credentials'];
         $clientEmail = trim((string) ($creds['client_email'] ?? ''));
         $privateKey = trim((string) ($creds['private_key'] ?? ''));
 
@@ -51,9 +55,14 @@ class FirebaseFcmService
 
     public function hasStoredCredentials(): bool
     {
-        $creds = $this->getSetting()?->encrypted_credentials ?? [];
+        $setting = $this->getSetting();
+        if (! $setting) {
+            return false;
+        }
+        $credState = $setting->readCredentialsSafely();
+        $creds = $credState['credentials'];
 
-        return ! empty($creds['client_email']) && ! empty($creds['private_key']);
+        return ! $credState['unreadable'] && ! empty($creds['client_email']) && ! empty($creds['private_key']);
     }
 
     /**
@@ -65,7 +74,8 @@ class FirebaseFcmService
     {
         $setting = $this->getSetting();
         $public = $setting?->public_config ?? [];
-        $creds = $setting?->encrypted_credentials ?? [];
+        $credState = $setting ? $setting->readCredentialsSafely() : ['credentials' => [], 'unreadable' => false];
+        $creds = $credState['credentials'];
         $email = (string) ($creds['client_email'] ?? ($public['client_email'] ?? ''));
 
         $lastSuccess = NotificationDeliveryLog::query()
@@ -116,7 +126,8 @@ class FirebaseFcmService
         }
 
         $existing = $this->getSetting();
-        $credentials = $existing?->encrypted_credentials ?? [];
+        $credState = $existing ? $existing->readCredentialsSafely() : ['credentials' => [], 'unreadable' => false];
+        $credentials = $credState['credentials'];
         $publicConfig = $existing?->public_config ?? [];
 
         $trimmedJson = trim((string) $serviceAccountJson);
@@ -172,15 +183,24 @@ class FirebaseFcmService
 
         $publicConfig['project_id'] = $projectId;
 
+        $attributes = [
+            'is_enabled' => $isEnabled ?? ($existing?->is_enabled ?? false),
+            'public_config' => $publicConfig,
+            'updated_by' => $actor->id,
+        ];
+        if (! $credState['unreadable']) {
+            $attributes['encrypted_credentials'] = $credentials;
+        }
+
         $setting = IntegrationSetting::query()->updateOrCreate(
             ['category' => self::CATEGORY, 'provider_key' => self::PROVIDER_KEY],
-            [
-                'is_enabled' => $isEnabled ?? ($existing?->is_enabled ?? false),
-                'public_config' => $publicConfig,
-                'encrypted_credentials' => $credentials,
-                'updated_by' => $actor->id,
-            ]
+            $attributes
         );
+
+        if ($credState['unreadable'] && $trimmedJson !== '') {
+            $setting->replaceUnreadableCredentials($credentials);
+            $setting = $setting->fresh();
+        }
 
         $this->activityLogger->log(
             action: 'fcm.configuration_updated',
@@ -262,12 +282,12 @@ class FirebaseFcmService
     }
 
     /**
-     * Send an FCM HTTP v1 push message to a single Partner device.
+     * Send an FCM HTTP v1 push message to a single Customer or Partner device.
      *
      * @param  array<string, string>  $data
      * @return array{status: string, response: string|null, error: string|null}
      */
-    public function sendToDevice(UserDevice $device, string $title, string $body, array $data = []): array
+    public function sendToDevice(UserDevice $device, string $title, string $body, array $data = [], ?string $imageUrl = null): array
     {
         $setting = $this->getSetting();
         if (! $setting || ! $setting->is_enabled || ! $this->isConfigured()) {
@@ -298,23 +318,33 @@ class FirebaseFcmService
             foreach ($data as $k => $v) {
                 $stringData[(string) $k] = (string) $v;
             }
+            if ($imageUrl !== null && trim($imageUrl) !== '') {
+                $stringData['image_url'] = trim($imageUrl);
+            }
+
+            $notificationPayload = [
+                'title' => $title,
+                'body' => $body,
+            ];
+            $androidNotification = [
+                'channel_id' => $stringData['android_channel_id'] ?? 'mistri_bookings',
+                'click_action' => 'FLUTTER_NOTIFICATION_CLICK',
+            ];
+            if ($imageUrl !== null && trim($imageUrl) !== '') {
+                $notificationPayload['image'] = trim($imageUrl);
+                $androidNotification['image'] = trim($imageUrl);
+            }
 
             $response = Http::timeout(10)
                 ->withToken($accessToken)
                 ->post($endpoint, [
                     'message' => [
                         'token' => $token,
-                        'notification' => [
-                            'title' => $title,
-                            'body' => $body,
-                        ],
+                        'notification' => $notificationPayload,
                         'data' => $stringData,
                         'android' => [
                             'priority' => 'HIGH',
-                            'notification' => [
-                                'channel_id' => 'mistri_bookings',
-                                'click_action' => 'FLUTTER_NOTIFICATION_CLICK',
-                            ],
+                            'notification' => $androidNotification,
                         ],
                     ],
                 ]);
@@ -368,7 +398,11 @@ class FirebaseFcmService
 
     protected function fetchAccessToken(IntegrationSetting $setting): string
     {
-        $creds = $setting->encrypted_credentials ?? [];
+        $credState = $setting->readCredentialsSafely();
+        if ($credState['unreadable']) {
+            throw new \RuntimeException('Firebase FCM stored credentials could not be decrypted and require reconfiguration.');
+        }
+        $creds = $credState['credentials'];
         $clientEmail = (string) ($creds['client_email'] ?? '');
         $privateKey = (string) ($creds['private_key'] ?? '');
         $tokenUri = (string) ($creds['token_uri'] ?? self::TOKEN_URL);

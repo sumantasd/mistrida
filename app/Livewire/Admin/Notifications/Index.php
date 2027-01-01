@@ -35,11 +35,16 @@ class Index extends Component
     public string $toDate = '';
 
     // Send form
-    public string $recipientGroup = 'selected';
+    public string $recipientGroup = 'selected_customers';
     /** @var list<int|string> */
     public array $selectedRecipientIds = [];
+    public string $individualRecipientId = '';
+    public string $sendTargetApp = 'customer';
     public string $sendTitle = '';
     public string $sendMessage = '';
+    public string $sendActionUrl = '';
+    public $sendImage = null;
+    public ?string $sendExistingImagePath = null;
     public string $sendChannel = 'in_app';
     public string $sendType = 'general';
     public string $sendTemplateId = '';
@@ -51,7 +56,12 @@ class Index extends Component
     public string $tplKey = '';
     public string $tplTitle = '';
     public string $tplContent = '';
+    public $tplImage = null;
+    public ?string $tplExistingImagePath = null;
     public string $tplChannel = 'in_app';
+    public string $tplNotificationType = 'general';
+    public string $tplActionUrl = '';
+    public string $tplTargetApp = 'both';
     public bool $tplActive = true;
 
     // Event Settings
@@ -100,14 +110,56 @@ class Index extends Component
             $this->resetPage();
         }
 
+        if ($property === 'recipientGroup') {
+            $this->selectedRecipientIds = [];
+            $this->individualRecipientId = '';
+            $this->sendTargetApp = match ($this->recipientGroup) {
+                'all_customers', 'selected_customers', 'individual_customer' => 'customer',
+                'all_mistris', 'selected_mistris', 'individual_mistri' => 'partner',
+                default => 'both',
+            };
+        }
+
         if ($property === 'sendTemplateId' && $this->sendTemplateId !== '') {
             $tpl = NotificationTemplate::query()->find((int) $this->sendTemplateId);
             if ($tpl) {
-                $this->sendTitle = $tpl->title;
-                $this->sendMessage = $tpl->content;
-                $this->sendChannel = $tpl->channel;
+                $this->applyTemplateToSendForm($tpl);
             }
         }
+    }
+
+    public function useTemplate(int $id): void
+    {
+        $tpl = NotificationTemplate::query()->findOrFail($id);
+        $this->applyTemplateToSendForm($tpl);
+        $this->activeTab = 'send';
+        $this->showPreview = false;
+        $this->resetMessages();
+    }
+
+    protected function applyTemplateToSendForm(NotificationTemplate $tpl): void
+    {
+        $this->sendTemplateId = (string) $tpl->id;
+        $this->sendTitle = $tpl->title;
+        $this->sendMessage = $tpl->content;
+        $this->sendChannel = $tpl->channel ?: 'in_app';
+        $this->sendType = $tpl->notification_type ?: 'general';
+        $this->sendActionUrl = (string) ($tpl->action_url ?? '');
+        $this->sendTargetApp = $tpl->target_app ?: 'both';
+        $this->sendImage = null;
+        $this->sendExistingImagePath = $tpl->image_path;
+    }
+
+    public function removeSendImage(): void
+    {
+        $this->sendImage = null;
+        $this->sendExistingImagePath = null;
+    }
+
+    public function removeTemplateImage(): void
+    {
+        $this->tplImage = null;
+        $this->tplExistingImagePath = null;
     }
 
     public function previewSend(): void
@@ -116,8 +168,11 @@ class Index extends Component
         $this->validate([
             'sendTitle' => ['required', 'string', 'min:2', 'max:180'],
             'sendMessage' => ['required', 'string', 'min:2', 'max:2000'],
-            'sendChannel' => ['required', 'in:in_app,email,whatsapp,sms,push'],
-            'sendType' => ['required', 'in:general,booking_update,payment_update,kyc_update,promotional,system_alert'],
+            'sendChannel' => ['required', 'in:'.implode(',', NotificationManagementService::CHANNELS)],
+            'sendType' => ['required', 'in:'.implode(',', NotificationManagementService::TYPES)],
+            'sendTargetApp' => ['required', 'in:customer,partner,both'],
+            'sendActionUrl' => ['nullable', 'string', 'max:500'],
+            'sendImage' => ['nullable', 'image', 'mimes:jpg,jpeg,png,webp', 'max:5120'],
         ]);
         $this->showPreview = true;
     }
@@ -130,27 +185,43 @@ class Index extends Component
         $this->validate([
             'sendTitle' => ['required', 'string', 'min:2', 'max:180'],
             'sendMessage' => ['required', 'string', 'min:2', 'max:2000'],
-            'sendChannel' => ['required', 'in:in_app,email,whatsapp,sms,push'],
-            'sendType' => ['required', 'in:general,booking_update,payment_update,kyc_update,promotional,system_alert'],
+            'sendChannel' => ['required', 'in:'.implode(',', NotificationManagementService::CHANNELS)],
+            'sendType' => ['required', 'in:'.implode(',', NotificationManagementService::TYPES)],
+            'sendTargetApp' => ['required', 'in:customer,partner,both'],
+            'sendActionUrl' => ['nullable', 'string', 'max:500'],
+            'sendImage' => ['nullable', 'image', 'mimes:jpg,jpeg,png,webp', 'max:5120'],
         ]);
 
         try {
             $ids = $this->resolveTargetRecipientIds();
+            $imagePath = $this->sendImage
+                ? $this->sendImage->store('notifications/banners', 'public')
+                : $this->sendExistingImagePath;
+
             $logs = $service->sendToRecipients($ids, [
                 'title' => $this->sendTitle,
                 'message' => $this->sendMessage,
                 'channel' => $this->sendChannel,
                 'notification_type' => $this->sendType,
                 'template_id' => $this->sendTemplateId ?: null,
+                'image_path' => $imagePath,
+                'action_url' => $this->sendActionUrl ?: null,
+                'target_audience' => $this->recipientGroup,
+                'target_app' => $this->sendTargetApp,
                 'idempotency_key' => $this->idempotencyKey,
             ], auth()->user());
 
             $this->showPreview = false;
             $this->selectedRecipientIds = [];
+            $this->individualRecipientId = '';
             $this->sendTitle = '';
             $this->sendMessage = '';
+            $this->sendActionUrl = '';
+            $this->sendImage = null;
+            $this->sendExistingImagePath = null;
+            $this->sendTemplateId = '';
             $this->idempotencyKey = Str::uuid()->toString();
-            $this->flashMessage = 'Dispatched notification to '.count($logs).' recipient(s).';
+            $this->flashMessage = 'Dispatched notification across '.count($logs).' delivery record(s).';
         } catch (ValidationException $e) {
             $this->errorMessage = collect($e->errors())->flatten()->first() ?? $e->getMessage();
         }
@@ -192,20 +263,35 @@ class Index extends Component
             'tplKey' => ['required', 'alpha_dash', 'max:80'],
             'tplTitle' => ['required', 'string', 'max:150'],
             'tplContent' => ['required', 'string', 'max:2000'],
-            'tplChannel' => ['required', 'in:in_app,email,whatsapp,sms,push'],
+            'tplChannel' => ['required', 'in:'.implode(',', NotificationManagementService::CHANNELS)],
+            'tplNotificationType' => ['required', 'in:'.implode(',', NotificationManagementService::TYPES)],
+            'tplTargetApp' => ['required', 'in:customer,partner,both'],
+            'tplActionUrl' => ['nullable', 'string', 'max:500'],
+            'tplImage' => ['nullable', 'image', 'mimes:jpg,jpeg,png,webp', 'max:5120'],
         ]);
 
         try {
             $tpl = $this->editingTemplateId ? NotificationTemplate::query()->findOrFail($this->editingTemplateId) : null;
+            $tplImagePath = $this->tplImage
+                ? $this->tplImage->store('notifications/templates', 'public')
+                : $this->tplExistingImagePath;
+
             $saved = $service->saveTemplate([
                 'key' => $this->tplKey,
                 'title' => $this->tplTitle,
                 'content' => $this->tplContent,
+                'image_path' => $tplImagePath,
                 'channel' => $this->tplChannel,
+                'notification_type' => $this->tplNotificationType,
+                'action_url' => $this->tplActionUrl ?: null,
+                'target_app' => $this->tplTargetApp,
                 'is_active' => $this->tplActive,
             ], auth()->user(), $tpl);
 
-            $this->reset(['editingTemplateId', 'tplKey', 'tplTitle', 'tplContent']);
+            $this->reset(['editingTemplateId', 'tplKey', 'tplTitle', 'tplContent', 'tplImage', 'tplExistingImagePath', 'tplActionUrl']);
+            $this->tplChannel = 'in_app';
+            $this->tplNotificationType = 'general';
+            $this->tplTargetApp = 'both';
             $this->tplActive = true;
             $this->flashMessage = "Template '{$saved->key}' saved.";
         } catch (ValidationException $e) {
@@ -220,7 +306,12 @@ class Index extends Component
         $this->tplKey = $tpl->key;
         $this->tplTitle = $tpl->title;
         $this->tplContent = $tpl->content;
+        $this->tplImage = null;
+        $this->tplExistingImagePath = $tpl->image_path;
         $this->tplChannel = $tpl->channel;
+        $this->tplNotificationType = $tpl->notification_type ?: 'general';
+        $this->tplActionUrl = (string) ($tpl->action_url ?? '');
+        $this->tplTargetApp = $tpl->target_app ?: 'both';
         $this->tplActive = $tpl->is_active;
     }
 
@@ -366,14 +457,14 @@ class Index extends Component
      */
     protected function resolveTargetRecipientIds(): array
     {
-        if ($this->recipientGroup === 'all_customers') {
-            return User::query()->role('customer')->pluck('id')->all();
-        }
-        if ($this->recipientGroup === 'all_mistris') {
-            return User::query()->role('mistri')->pluck('id')->all();
-        }
-
-        return array_values(array_map('intval', $this->selectedRecipientIds));
+        return match ($this->recipientGroup) {
+            'all_customers' => User::query()->role('customer')->pluck('id')->all(),
+            'all_mistris' => User::query()->role('mistri')->pluck('id')->all(),
+            'both_customers_and_mistris' => User::query()->whereHas('roles', fn ($q) => $q->whereIn('name', ['customer', 'mistri']))->pluck('id')->all(),
+            'all_users' => User::query()->pluck('id')->all(),
+            'individual_customer', 'individual_mistri' => $this->individualRecipientId !== '' ? [(int) $this->individualRecipientId] : [],
+            default => array_values(array_map('intval', $this->selectedRecipientIds)),
+        };
     }
 
     protected function loadEventSettings(NotificationManagementService $service): void
@@ -403,9 +494,18 @@ class Index extends Component
                 'from_date' => $this->fromDate,
                 'to_date' => $this->toDate,
             ]),
+            'batchSummaries' => in_array($this->activeTab, ['all', 'logs'], true) ? $service->paginateBatchSummaries(8) : collect(),
             'templates' => NotificationTemplate::query()->latest('id')->get(),
             'channels' => $service->getChannelAvailability(),
             'fcmStatus' => $fcmService->getPublicStatus(),
+            'customerDevices' => $this->activeTab === 'fcm'
+                ? UserDevice::query()
+                    ->with('user:id,name,phone')
+                    ->whereHas('user', fn ($q) => $q->role('customer'))
+                    ->latest('id')
+                    ->limit(50)
+                    ->get()
+                : collect(),
             'partnerDevices' => $this->activeTab === 'fcm'
                 ? UserDevice::query()
                     ->with('user:id,name,phone')
@@ -417,12 +517,14 @@ class Index extends Component
             'partnersList' => $this->activeTab === 'fcm'
                 ? User::query()->role('mistri')->orderBy('name')->limit(100)->get(['id', 'name', 'phone'])
                 : collect(),
+            'customersList' => User::query()->role('customer')->orderBy('name')->limit(200)->get(['id', 'name', 'phone']),
+            'mistrisList' => User::query()->role('mistri')->orderBy('name')->limit(200)->get(['id', 'name', 'phone']),
             'recipients' => User::query()
                 ->whereHas('roles', fn ($q) => $q->whereIn('name', ['customer', 'mistri']))
                 ->with('roles:id,name')
                 ->orderBy('name')
-                ->limit(100)
-                ->get(['id', 'name']),
+                ->limit(200)
+                ->get(['id', 'name', 'phone']),
         ]);
     }
 }

@@ -20,7 +20,7 @@
                     Self-service password recovery via WhatsApp OTP is not yet configured. To protect your partner account, passwords cannot be reset with a mobile number alone.
                 </p>
                 <div class="flex flex-wrap items-center gap-2.5 pt-1">
-                    <a href="mailto:support@mistrida.com"
+                    <a href="{{ app(\App\Services\BusinessContactService::class)->get()['email_href'] }}"
                        class="rounded-[12px] bg-[#FF6B00] hover:bg-[#e55f00] px-4 py-2 text-xs font-bold text-white transition">
                         Contact Partner Support
                     </a>

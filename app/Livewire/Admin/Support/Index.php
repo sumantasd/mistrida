@@ -38,14 +38,14 @@ class Index extends Component
     {
         abort_unless(auth()->user()?->can('support.view') || auth()->user()?->can('support.manage'), 403);
 
-        if (! in_array($this->activeTab, ['all', 'open', 'assigned_to_me', 'escalated', 'resolved', 'categories', 'analytics'], true)) {
+        if (! in_array($this->activeTab, ['all', 'safety', 'open', 'assigned_to_me', 'escalated', 'resolved', 'categories', 'analytics'], true)) {
             $this->activeTab = 'all';
         }
     }
 
     public function switchTab(string $tab): void
     {
-        $this->activeTab = in_array($tab, ['all', 'open', 'assigned_to_me', 'escalated', 'resolved', 'categories', 'analytics'], true) ? $tab : 'all';
+        $this->activeTab = in_array($tab, ['all', 'safety', 'open', 'assigned_to_me', 'escalated', 'resolved', 'categories', 'analytics'], true) ? $tab : 'all';
         $this->resetPage();
     }
 
@@ -99,13 +99,14 @@ class Index extends Component
             'user_type' => $this->userTypeFilter,
             'assigned_to' => $this->activeTab === 'assigned_to_me' ? auth()->id() : null,
             'escalated_only' => $this->activeTab === 'escalated',
+            'safety_only' => $this->activeTab === 'safety',
             'from_date' => $this->fromDate,
             'to_date' => $this->toDate,
         ];
 
         return view('livewire.admin.support.index', [
             'analytics' => $service->getAnalytics(),
-            'tickets' => in_array($this->activeTab, ['all', 'open', 'assigned_to_me', 'escalated', 'resolved'], true)
+            'tickets' => in_array($this->activeTab, ['all', 'safety', 'open', 'assigned_to_me', 'escalated', 'resolved'], true)
                 ? $service->paginateAdminTickets($filters)
                 : null,
             'users' => User::query()->whereHas('roles', fn ($q) => $q->whereIn('name', ['customer', 'mistri']))->orderBy('name')->limit(100)->get(['id', 'name']),

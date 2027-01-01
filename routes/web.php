@@ -62,6 +62,10 @@ Route::middleware(['auth', 'role:customer'])->prefix('customer')->name('customer
     Route::get('/addresses', fn () => view('customer.addresses'))->name('addresses');
     Route::get('/addresses/{address}/door-image', [PublicWebsiteController::class, 'customerAddressDoorImage'])->name('addresses.door-image');
     Route::get('/payments', fn () => view('customer.payments'))->name('payments');
+    Route::get('/safety-complaints', fn () => view('customer.safety-complaints'))->name('safety-complaints');
+    Route::get('/safety-complaints/attachments/{attachment}', function (\App\Models\SupportTicketAttachment $attachment, \App\Services\Admin\SupportManagementService $supportService) {
+        return $supportService->streamAttachment(auth()->user(), (int) $attachment->id);
+    })->name('safety-complaints.attachment');
 });
 
 Route::get('/my-profile/edit', fn () => view('customer.profile-edit'))
@@ -157,10 +161,14 @@ Route::prefix('partner')->name('partner.')->group(function () {
         Route::get('/reviews', \App\Livewire\Partner\Reviews::class)->name('reviews');
         Route::get('/notifications', \App\Livewire\Partner\Notifications::class)->name('notifications');
         Route::get('/support', \App\Livewire\Partner\Support::class)->name('support');
+        Route::get('/safety-complaints', \App\Livewire\Partner\SafetyComplaints::class)->name('safety-complaints');
+        Route::get('/safety-complaints/attachments/{attachment}', function (\App\Models\SupportTicketAttachment $attachment, \App\Services\Admin\SupportManagementService $supportService) {
+            return $supportService->streamAttachment(auth()->user(), (int) $attachment->id);
+        })->name('safety-complaints.attachment');
     });
 });
 
-Route::prefix('admin')->name('admin.')->group(function () {
+Route::prefix('md-control-center')->name('admin.')->group(function () {
     Route::get('/login', [AdminAuthController::class, 'showLoginForm'])
         ->name('login');
 
@@ -168,10 +176,15 @@ Route::prefix('admin')->name('admin.')->group(function () {
         ->middleware('throttle:admin-login')
         ->name('login.attempt');
 
-    Route::middleware('admin.active')->group(function () {
-        Route::get('/', function () {
+    Route::middleware('admin.active')
+        ->get('/', function () {
             return view('admin.dashboard');
-        })->name('dashboard');
+        })
+        ->name('dashboard');
+});
+
+Route::prefix('admin')->name('admin.')->group(function () {
+    Route::middleware('admin.active')->group(function () {
 
         Route::get('/staff', function () {
             return view('admin.staff.index');
@@ -336,5 +349,5 @@ Route::prefix('admin')->name('admin.')->group(function () {
 });
 
 Route::get('/{slug}', [PublicWebsiteController::class, 'page'])
-    ->where('slug', '^(?!admin|customer|mistri|partner|services|mistris|offers|pages|contact|login|register|logout|api|up|livewire|storage|build|sanctum|sitemap\.xml|robots\.txt)[a-z0-9-]+$')
+    ->where('slug', '^(?!(?:admin|md-control-center|customer|mistri|partner|services|mistris|offers|pages|contact|login|register|logout|api|up|livewire|storage|build|sanctum|sitemap\.xml|robots\.txt)$)[a-z0-9-]+$')
     ->name('website.page');

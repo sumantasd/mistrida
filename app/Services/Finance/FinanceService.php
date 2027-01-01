@@ -1209,7 +1209,8 @@ class FinanceService
             ->first();
 
         $public = $setting?->public_config ?? [];
-        $creds = $setting?->encrypted_credentials ?? [];
+        $credState = $setting ? $setting->readCredentialsSafely() : ['credentials' => [], 'unreadable' => false];
+        $creds = $credState['credentials'];
         $keyId = (string) ($creds['key_id'] ?? '');
 
         return [
@@ -1218,7 +1219,8 @@ class FinanceService
             'is_enabled' => (bool) ($setting?->is_enabled ?? false),
             'is_default' => (bool) ($setting?->is_default ?? false),
             'mode' => (string) ($public['mode'] ?? 'test'),
-            'has_credentials' => ! empty($creds['key_id']) && ! empty($creds['key_secret']),
+            'has_credentials' => ! $credState['unreadable'] && ! empty($creds['key_id']) && ! empty($creds['key_secret']),
+            'credentials_unreadable' => $credState['unreadable'],
             'key_id_masked' => $keyId !== '' ? $this->maskAccountIdentifier($keyId) : null,
             'updated_at' => $setting?->updated_at?->toIso8601String(),
         ];
@@ -1241,10 +1243,12 @@ class FinanceService
         $isEnabled = array_key_exists('is_enabled', $data) ? (bool) $data['is_enabled'] : $wasEnabled;
         $mode = in_array(($data['mode'] ?? 'test'), ['test', 'live'], true) ? (string) $data['mode'] : 'test';
 
-        $existingCreds = is_array($setting->encrypted_credentials) ? $setting->encrypted_credentials : [];
+        $credState = $setting->exists ? $setting->readCredentialsSafely() : ['credentials' => [], 'unreadable' => false];
+        $existingCreds = $credState['credentials'];
         $newKeyId = trim((string) ($data['key_id'] ?? ''));
         $newKeySecret = trim((string) ($data['key_secret'] ?? ''));
         $newWebhookSecret = trim((string) ($data['webhook_secret'] ?? ''));
+        $anyUpdated = $newKeyId !== '' || $newKeySecret !== '' || $newWebhookSecret !== '';
 
         if ($newKeyId !== '') {
             $existingCreds['key_id'] = $newKeyId;
@@ -1262,16 +1266,25 @@ class FinanceService
             ]);
         }
 
-        $setting->fill([
+        $attributes = [
             'is_enabled' => $isEnabled,
             'is_default' => (bool) ($data['is_default'] ?? $setting->is_default ?? false),
             'public_config' => [
                 'mode' => $mode,
             ],
-            'encrypted_credentials' => $existingCreds,
             'updated_by' => $actor->id,
-        ]);
+        ];
+        if (! $credState['unreadable']) {
+            $attributes['encrypted_credentials'] = $existingCreds;
+        }
+
+        $setting->fill($attributes);
         $setting->save();
+
+        if ($credState['unreadable'] && $anyUpdated) {
+            $setting->replaceUnreadableCredentials($existingCreds);
+            $setting = $setting->fresh();
+        }
 
         $this->activityLogger->log(
             action: 'gateway.configuration_updated',

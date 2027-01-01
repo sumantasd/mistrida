@@ -14,16 +14,21 @@ class NotificationDeliveryLog extends Model
         'recipient_id',
         'user_device_id',
         'recipient_type',
+        'target_audience',
+        'target_app',
         'sender_id',
         'channel',
         'notification_type',
         'title',
         'message',
+        'image_path',
+        'action_url',
         'status',
         'provider_key',
         'provider_response',
         'error_message',
         'idempotency_key',
+        'batch_key',
         'sent_at',
         'delivered_at',
         'read_at',
@@ -64,5 +69,16 @@ class NotificationDeliveryLog extends Model
     public function userDevice(): BelongsTo
     {
         return $this->belongsTo(UserDevice::class, 'user_device_id');
+    }
+
+    public function imageUrl(): ?string
+    {
+        if (empty($this->image_path)) {
+            return null;
+        }
+
+        return str_starts_with($this->image_path, 'http')
+            ? $this->image_path
+            : asset('storage/'.ltrim($this->image_path, '/'));
     }
 }

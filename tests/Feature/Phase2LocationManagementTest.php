@@ -46,8 +46,8 @@ class Phase2LocationManagementTest extends TestCase
         $staff = $this->makeUser('staff', '00001');
         $customer = $this->makeUser('customer', '00002');
 
-        $this->get('/admin/locations/cities')->assertRedirect('/admin/login');
-        $this->get('/admin/locations/service-areas')->assertRedirect('/admin/login');
+        $this->get('/admin/locations/cities')->assertRedirect('/md-control-center/login');
+        $this->get('/admin/locations/service-areas')->assertRedirect('/md-control-center/login');
 
         foreach ([$staff, $customer] as $user) {
             $this->actingAs($user, 'web')->get('/admin/locations/cities')->assertForbidden();

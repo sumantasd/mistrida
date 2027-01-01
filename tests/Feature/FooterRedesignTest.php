@@ -160,7 +160,7 @@ class FooterRedesignTest extends TestCase
         $response->assertSee('Need Assistance?');
         $response->assertSee('Send an Inquiry');
         $response->assertSee('/contact', false);
-        $response->assertSee(date('Y').' Mistri Da. All rights reserved.');
+        $response->assertSee('© 2027 Mistrida Technologies | All rights reserved.');
         $response->assertSee('Admin-Approved Partners');
         $response->assertSee('Secure Booking Experience');
         $response->assertSee('Booking Status Updates');
@@ -199,12 +199,10 @@ class FooterRedesignTest extends TestCase
 
     public function test_footer_shows_legal_heading_and_neutral_message_when_all_legal_pages_are_draft(): void
     {
-        CmsPage::query()->create([
-            'title' => 'Privacy Policy',
-            'slug' => 'privacy-policy',
-            'status' => 'draft',
-            'content_html' => '<p>Draft</p>',
-        ]);
+        app(WebsiteCmsService::class)->ensureInitialContent();
+        CmsPage::query()
+            ->whereIn('slug', array_keys(WebsiteCmsService::LEGAL_PAGES))
+            ->update(['status' => 'draft']);
 
         $response = $this->withSession(['website_location' => ['source' => 'manual', 'city' => 'Kolkata', 'city_name' => 'Kolkata', 'label' => 'Kolkata', 'in_coverage' => true]])
             ->get('/');

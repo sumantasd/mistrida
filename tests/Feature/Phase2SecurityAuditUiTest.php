@@ -42,7 +42,7 @@ class Phase2SecurityAuditUiTest extends TestCase
         $staff = $this->makeUser('staff', '00002');
         $customer = $this->makeUser('customer', '00003');
 
-        $this->get('/admin/audit-logs')->assertRedirect('/admin/login');
+        $this->get('/admin/audit-logs')->assertRedirect('/md-control-center/login');
 
         foreach ([$adminWithoutPerm, $staff, $customer] as $user) {
             $this->actingAs($user, 'web')->get('/admin/audit-logs')->assertForbidden();

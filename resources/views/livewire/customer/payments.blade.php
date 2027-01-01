@@ -1,6 +1,6 @@
 <div class="space-y-5">
     <div>
-        <nav class="text-xs text-slate-500 flex items-center gap-1.5 mb-2" aria-label="Breadcrumb">
+        <nav class="hidden lg:flex text-xs text-slate-500 items-center gap-1.5 mb-2" aria-label="Breadcrumb">
             <a href="{{ route('website.home') }}" class="hover:text-[#0A2540]">Home</a>
             <span>&gt;</span>
             <a href="{{ route('customer.profile') }}" class="hover:text-[#0A2540]">Profile</a>

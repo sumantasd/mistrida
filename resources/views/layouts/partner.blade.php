@@ -67,6 +67,11 @@
             ['label' => 'Reviews & Ratings', 'route' => 'partner.reviews', 'active' => request()->routeIs('partner.reviews'), 'icon' => 'M11.049 2.927c.3-.921 1.603-.921 1.902 0l1.519 4.674a1 1 0 00.95.69h4.915c.969 0 1.371 1.24.588 1.81l-3.976 2.888a1 1 0 00-.363 1.118l1.518 4.674c.3.922-.755 1.688-1.538 1.118l-3.976-2.888a1 1 0 00-1.176 0l-3.976 2.888c-.783.57-1.838-.197-1.538-1.118l1.518-4.674a1 1 0 00-.363-1.118l-3.976-2.888c-.784-.57-.38-1.81.588-1.81h4.914a1 1 0 00.951-.69l1.519-4.674z'],
             ['label' => 'Help & Support', 'route' => 'partner.support', 'active' => request()->routeIs('partner.support'), 'icon' => 'M18.364 5.636a9 9 0 11-12.728 0M12 9v4m0 4h.01'],
         ],
+        'Legal & Policies' => array_values(array_filter([
+            ($partnerUser && $partnerUser->hasRole('mistri'))
+                ? ['label' => 'Safety & Complaints', 'subtitle' => 'Report Misconduct / Safety Issue', 'route' => 'partner.safety-complaints', 'active' => request()->routeIs('partner.safety-complaints*'), 'icon' => 'M12 3l7 3v5c0 4.97-2.99 8.84-7 10-4.01-1.16-7-5.03-7-10V6l7-3z M12 8v4m0 4h.01']
+                : null,
+        ])),
     ];
 @endphp
 
@@ -91,7 +96,12 @@
                                 <svg class="w-4 h-4 shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true">
                                     <path stroke-linecap="round" stroke-linejoin="round" d="{{ $item['icon'] }}"/>
                                 </svg>
-                                <span class="truncate">{{ $item['label'] }}</span>
+                                <span class="min-w-0">
+                                    <span class="block truncate">{{ $item['label'] }}</span>
+                                    @if (! empty($item['subtitle']))
+                                        <span class="block text-[10px] font-medium {{ $item['active'] ? 'text-white/85' : 'text-slate-400' }} truncate">{{ $item['subtitle'] }}</span>
+                                    @endif
+                                </span>
                             </span>
                             @if ($item['route'] === 'partner.notifications' && $unreadNotificationsCount > 0)
                                 <span class="rounded-full bg-white text-[#0C2942] px-1.5 py-0.5 text-[10px] font-extrabold">{{ $unreadNotificationsCount }}</span>
@@ -217,7 +227,12 @@
                                     <svg class="w-4 h-4 shrink-0 {{ $item['active'] ? 'text-[#FF6B00]' : 'text-[#718096]' }}" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true">
                                         <path stroke-linecap="round" stroke-linejoin="round" d="{{ $item['icon'] }}"/>
                                     </svg>
-                                    <span class="truncate">{{ $item['label'] }}</span>
+                                    <span class="min-w-0">
+                                        <span class="block truncate">{{ $item['label'] }}</span>
+                                        @if (! empty($item['subtitle']))
+                                            <span class="block text-[10px] font-medium {{ $item['active'] ? 'text-[#FF6B00]/80' : 'text-[#718096]' }} truncate">{{ $item['subtitle'] }}</span>
+                                        @endif
+                                    </span>
                                 </span>
                                 @if ($item['route'] === 'partner.notifications' && $unreadNotificationsCount > 0)
                                     <span class="rounded-full bg-[#F47716] text-white px-2 py-0.5 text-[10px] font-extrabold">{{ $unreadNotificationsCount }}</span>

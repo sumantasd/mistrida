@@ -240,18 +240,18 @@ class CustomerProfileTest extends TestCase
         ]);
         $otherCustomer->assignRole('customer');
 
-        // Guest sees no customer avatar or name
+        // Guest sees universal profile emblem and guest greeting
         $this->get('/')
             ->assertOk()
             ->assertDontSee('Hello, Sumanta!')
-            ->assertSee('images/avatars/mistri-neutral.svg');
+            ->assertSee('mistriNavyBg');
 
-        // Customer without uploaded avatar sees fallback
+        // Customer without uploaded avatar sees universal profile emblem and personal greeting
         $this->actingAs($customer)
             ->get('/')
             ->assertOk()
             ->assertSee('Hello, Sumanta!')
-            ->assertSee('images/avatars/mistri-neutral.svg');
+            ->assertSee('mistriNavyBg');
 
         // Upload avatar via EditProfile
         $firstPhoto = UploadedFile::fake()->image('sumanta1.jpg', 800, 800);

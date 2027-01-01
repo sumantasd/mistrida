@@ -3,6 +3,8 @@
 namespace App\Livewire\Admin\Settings;
 
 use App\Services\Admin\SystemSettingsService;
+use App\Services\Admin\WebsiteCmsService;
+use App\Services\BusinessContactService;
 use Illuminate\Contracts\View\View;
 use Illuminate\Validation\ValidationException;
 use Livewire\Attributes\Url;
@@ -58,6 +60,26 @@ class Index extends Component
     /** @var array<string, mixed> */
     public array $integrationsOverview = [];
 
+    // Social Media Settings
+    /** @var array<string, array{platform: string, name: string, url: string, enabled: bool}> */
+    public array $socialForms = [];
+
+    // Global Business Information
+    public string $businessName = '';
+    public string $phoneCountryCode = '+91';
+    public string $phoneNumber = '';
+    public string $businessEmail = '';
+    public string $addressLine = '';
+    public string $areaLocality = '';
+    public string $city = '';
+    public string $district = '';
+    public string $state = '';
+    public string $country = '';
+    public string $pinCode = '';
+    public string $websiteUrl = '';
+    public bool $editingBusinessInfo = false;
+    public bool $confirmBusinessInfoSave = false;
+
     public ?string $flashMessage = null;
     public ?string $errorMessage = null;
 
@@ -65,7 +87,7 @@ class Index extends Component
     {
         abort_unless(auth()->user()?->can('auth.settings.manage'), 403);
 
-        if (! in_array($this->activeTab, ['general', 'booking', 'auth_otp', 'integrations'], true)) {
+        if (! in_array($this->activeTab, ['general', 'business_info', 'social_media', 'booking', 'auth_otp', 'integrations'], true)) {
             $this->activeTab = 'general';
         }
 
@@ -74,8 +96,89 @@ class Index extends Component
 
     public function switchTab(string $tab): void
     {
-        $this->activeTab = in_array($tab, ['general', 'booking', 'auth_otp', 'integrations'], true) ? $tab : 'general';
+        $this->activeTab = in_array($tab, ['general', 'business_info', 'social_media', 'booking', 'auth_otp', 'integrations'], true) ? $tab : 'general';
         $this->resetMessages();
+    }
+
+    public function startEditBusinessInfo(): void
+    {
+        $this->resetMessages();
+        abort_unless(auth()->user()?->can('auth.settings.manage'), 403);
+        $this->editingBusinessInfo = true;
+        $this->confirmBusinessInfoSave = false;
+    }
+
+    public function cancelEditBusinessInfo(SystemSettingsService $service): void
+    {
+        $this->resetMessages();
+        $this->editingBusinessInfo = false;
+        $this->confirmBusinessInfoSave = false;
+        $this->loadAll($service);
+    }
+
+    public function resetBusinessInfoToSaved(SystemSettingsService $service): void
+    {
+        $this->resetMessages();
+        $this->confirmBusinessInfoSave = false;
+        $this->loadAll($service);
+        $this->flashMessage = 'Form reset to currently saved business contact values.';
+    }
+
+    public function saveBusinessInfo(BusinessContactService $contactService, SystemSettingsService $service): void
+    {
+        $this->resetMessages();
+        abort_unless(auth()->user()?->can('auth.settings.manage'), 403);
+
+        if (! $this->confirmBusinessInfoSave) {
+            $this->errorMessage = 'Please confirm that updating global business contact details will reflect across the website and legal pages.';
+
+            return;
+        }
+
+        try {
+            $contactService->update([
+                'business_name' => $this->businessName,
+                'phone_country_code' => $this->phoneCountryCode,
+                'phone_number' => $this->phoneNumber,
+                'email' => $this->businessEmail,
+                'address_line' => $this->addressLine,
+                'area_locality' => $this->areaLocality,
+                'city' => $this->city,
+                'district' => $this->district,
+                'state' => $this->state,
+                'country' => $this->country,
+                'pin_code' => $this->pinCode,
+                'website_url' => $this->websiteUrl,
+            ], auth()->user());
+
+            $this->editingBusinessInfo = false;
+            $this->confirmBusinessInfoSave = false;
+            $this->loadAll($service);
+            $this->flashMessage = 'Global business contact information updated and cache refreshed across the platform.';
+        } catch (ValidationException $e) {
+            $this->errorMessage = collect($e->errors())->flatten()->first() ?? $e->getMessage();
+        }
+    }
+
+    public function saveSocialMedia(WebsiteCmsService $cmsService, SystemSettingsService $service): void
+    {
+        $this->resetMessages();
+        abort_unless(auth()->user()?->can('auth.settings.manage'), 403);
+
+        $rules = [];
+        foreach (array_keys(WebsiteCmsService::SOCIAL_PLATFORMS) as $platform) {
+            $rules["socialForms.{$platform}.url"] = ['nullable', 'url', 'max:500'];
+            $rules["socialForms.{$platform}.enabled"] = ['boolean'];
+        }
+        $this->validate($rules);
+
+        try {
+            $cmsService->saveSocialMediaSettings($this->socialForms, auth()->user());
+            $this->loadAll($service);
+            $this->flashMessage = 'Global social media settings updated and reflected across the website.';
+        } catch (ValidationException $e) {
+            $this->errorMessage = collect($e->errors())->flatten()->first() ?? $e->getMessage();
+        }
     }
 
     public function saveGeneral(SystemSettingsService $service): void
@@ -216,6 +319,20 @@ class Index extends Component
 
     protected function loadAll(SystemSettingsService $service): void
     {
+        $business = app(BusinessContactService::class)->get();
+        $this->businessName = $business['business_name'];
+        $this->phoneCountryCode = $business['phone_country_code'];
+        $this->phoneNumber = $business['phone_number'];
+        $this->businessEmail = $business['email'];
+        $this->addressLine = $business['address_line'];
+        $this->areaLocality = $business['area_locality'];
+        $this->city = $business['city'];
+        $this->district = $business['district'];
+        $this->state = $business['state'];
+        $this->country = $business['country'];
+        $this->pinCode = $business['pin_code'];
+        $this->websiteUrl = $business['website_url'];
+
         $general = $service->getGeneralSettings();
         $this->platformName = $general['platform_name'];
         $this->supportEmail = $general['support_email'];
@@ -279,6 +396,8 @@ class Index extends Component
             $this->integrationForms[$key]['is_enabled'] = $item['is_enabled'];
             $this->integrationForms[$key]['environment'] = $item['environment'];
         }
+
+        $this->socialForms = app(WebsiteCmsService::class)->getSocialMediaSettings();
     }
 
     protected function resetMessages(): void
@@ -289,6 +408,19 @@ class Index extends Component
 
     public function render(): View
     {
-        return view('livewire.admin.settings.index');
+        $previewSocialLinks = collect($this->socialForms)
+            ->filter(fn ($row) => ! empty($row['enabled']) && trim((string) ($row['url'] ?? '')) !== '' && filter_var(trim((string) $row['url']), FILTER_VALIDATE_URL) !== false)
+            ->map(fn ($row) => [
+                'platform' => $row['platform'],
+                'name' => $row['name'],
+                'url' => trim((string) $row['url']),
+                'order' => WebsiteCmsService::SOCIAL_PLATFORMS[$row['platform']]['order'] ?? 99,
+            ])
+            ->values()
+            ->all();
+
+        return view('livewire.admin.settings.index', [
+            'previewSocialLinks' => $previewSocialLinks,
+        ]);
     }
 }

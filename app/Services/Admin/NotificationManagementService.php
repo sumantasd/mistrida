@@ -7,6 +7,8 @@ use App\Models\NotificationDeliveryLog;
 use App\Models\NotificationTemplate;
 use App\Models\SystemSetting;
 use App\Models\User;
+use App\Models\UserDevice;
+use App\Services\Notifications\FirebaseFcmService;
 use Carbon\CarbonImmutable;
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
 use Illuminate\Support\Facades\DB;
@@ -17,9 +19,49 @@ class NotificationManagementService
 {
     private const TIMEZONE = 'Asia/Kolkata';
 
-    public const CHANNELS = ['in_app', 'email', 'whatsapp', 'sms', 'push'];
+    public const CHANNELS = ['in_app', 'push', 'both', 'email', 'whatsapp', 'sms'];
 
-    public const TYPES = ['general', 'booking_update', 'payment_update', 'kyc_update', 'promotional', 'system_alert'];
+    public const ADMIN_SEND_CHANNELS = [
+        'in_app' => 'In-App Notifications',
+        'push' => 'Push Notifications (Firebase FCM)',
+        'both' => 'Both In-App & Push Notifications',
+    ];
+
+    public const TYPES = [
+        'general',
+        'promotional_offer',
+        'discount',
+        'new_service',
+        'booking_update',
+        'payment_update',
+        'subscription_update',
+        'important_announcement',
+        'kyc_update',
+        'promotional',
+        'system_alert',
+    ];
+
+    public const ADMIN_SEND_TYPES = [
+        'general' => 'General',
+        'promotional_offer' => 'Promotional Offer',
+        'discount' => 'Discount',
+        'new_service' => 'New Service',
+        'booking_update' => 'Booking Update',
+        'payment_update' => 'Payment Update',
+        'subscription_update' => 'Subscription Update',
+        'important_announcement' => 'Important Announcement',
+    ];
+
+    public const TARGET_AUDIENCES = [
+        'all_customers' => 'All Customers',
+        'selected_customers' => 'Selected Customers',
+        'individual_customer' => 'Individual Customer',
+        'all_mistris' => 'All Partners / Mistris',
+        'selected_mistris' => 'Selected Partners / Mistris',
+        'individual_mistri' => 'Individual Partner',
+        'both_customers_and_mistris' => 'Both Customers & Partners',
+        'all_users' => 'All Users',
+    ];
 
     public const SUPPORTED_VARIABLES = [
         'customer_name',
@@ -104,10 +146,12 @@ class NotificationManagementService
             ]);
         }
 
+        $allowAllUsers = ($payload['target_audience'] ?? null) === 'all_users';
+
         $recipients = User::query()
             ->with('roles:id,name')
             ->whereIn('id', $uniqueIds)
-            ->whereHas('roles', fn ($q) => $q->whereIn('name', ['customer', 'mistri']))
+            ->when(! $allowAllUsers, fn ($q) => $q->whereHas('roles', fn ($rq) => $rq->whereIn('name', ['customer', 'mistri'])))
             ->get();
 
         if ($recipients->count() !== count($uniqueIds)) {
@@ -123,20 +167,40 @@ class NotificationManagementService
         $message = trim((string) $payload['message']);
         $type = (string) ($payload['notification_type'] ?? 'general');
         $templateId = ! empty($payload['template_id']) ? (int) $payload['template_id'] : null;
+        $imagePath = ! empty($payload['image_path']) ? trim((string) $payload['image_path']) : null;
+        $actionUrl = ! empty($payload['action_url']) ? trim((string) $payload['action_url']) : null;
+        $targetAudience = ! empty($payload['target_audience']) ? trim((string) $payload['target_audience']) : null;
+        $targetApp = ! empty($payload['target_app']) ? trim((string) $payload['target_app']) : 'both';
         $batchKey = trim((string) ($payload['idempotency_key'] ?? '')) ?: Str::uuid()->toString();
 
-        $logs = DB::transaction(function () use ($recipients, $channel, $title, $message, $type, $templateId, $batchKey, $sender): array {
+        $logs = DB::transaction(function () use (
+            $recipients,
+            $channel,
+            $title,
+            $message,
+            $type,
+            $templateId,
+            $imagePath,
+            $actionUrl,
+            $targetAudience,
+            $targetApp,
+            $batchKey,
+            $sender
+        ): array {
             $createdLogs = [];
             foreach ($recipients as $recipient) {
-                $idempotencyKey = "{$batchKey}:{$recipient->id}";
-                if (NotificationDeliveryLog::query()->where('idempotency_key', $idempotencyKey)->exists()) {
+                $baseKey = "{$batchKey}:{$recipient->id}";
+                if (NotificationDeliveryLog::query()->where('idempotency_key', 'like', "{$baseKey}%")->exists()) {
                     throw ValidationException::withMessages([
                         'idempotency_key' => 'Duplicate notification submission blocked.',
                     ]);
                 }
 
-                $recipientType = $recipient->hasRole('mistri') ? 'mistri' : 'customer';
-                $createdLogs[] = $this->dispatchSingle(
+                $recipientType = $recipient->hasRole('mistri')
+                    ? 'mistri'
+                    : ($recipient->hasRole('customer') ? 'customer' : 'user');
+
+                $dispatched = $this->dispatchForRecipient(
                     recipient: $recipient,
                     recipientType: $recipientType,
                     sender: $sender,
@@ -145,8 +209,17 @@ class NotificationManagementService
                     title: $title,
                     message: $message,
                     templateId: $templateId,
-                    idempotencyKey: $idempotencyKey
+                    imagePath: $imagePath,
+                    actionUrl: $actionUrl,
+                    targetAudience: $targetAudience,
+                    targetApp: $targetApp,
+                    batchKey: $batchKey,
+                    baseIdempotencyKey: $baseKey
                 );
+
+                foreach ($dispatched as $logRow) {
+                    $createdLogs[] = $logRow;
+                }
             }
 
             return $createdLogs;
@@ -243,13 +316,22 @@ class NotificationManagementService
             ]);
         }
 
+        $imagePath = array_key_exists('image_path', $data) ? ($data['image_path'] ? trim((string) $data['image_path']) : null) : $template?->image_path;
+        $notificationType = trim((string) ($data['notification_type'] ?? ($template?->notification_type ?? 'general'))) ?: 'general';
+        $actionUrl = array_key_exists('action_url', $data) ? ($data['action_url'] ? trim((string) $data['action_url']) : null) : $template?->action_url;
+        $targetApp = trim((string) ($data['target_app'] ?? ($template?->target_app ?? 'both'))) ?: 'both';
+
         if ($template === null) {
             $created = NotificationTemplate::query()->create([
                 'key' => $key,
                 'title' => $title,
                 'content' => $content,
+                'image_path' => $imagePath,
                 'variables' => $variables,
                 'channel' => $channel,
+                'notification_type' => $notificationType,
+                'action_url' => $actionUrl,
+                'target_app' => $targetApp,
                 'is_active' => $isActive,
                 'created_by' => $actor->id,
             ]);
@@ -269,8 +351,12 @@ class NotificationManagementService
             'key' => $key,
             'title' => $title,
             'content' => $content,
+            'image_path' => $imagePath,
             'variables' => $variables,
             'channel' => $channel,
+            'notification_type' => $notificationType,
+            'action_url' => $actionUrl,
+            'target_app' => $targetApp,
             'is_active' => $isActive,
         ]);
 
@@ -309,24 +395,9 @@ class NotificationManagementService
      */
     public function getChannelAvailability(): array
     {
-        $integrations = IntegrationSetting::query()
-            ->whereIn('provider_key', ['whatsapp', 'sms', 'email', 'firebase'])
-            ->get()
-            ->keyBy('provider_key');
-
-        $externalStatus = function (string $key, string $label) use ($integrations): array {
-            $row = $integrations->get($key);
-            $creds = is_array($row?->encrypted_credentials) ? $row->encrypted_credentials : [];
-
-            return [
-                'key' => $key,
-                'label' => $label,
-                'configured' => $creds !== [],
-                'enabled' => (bool) ($row?->is_enabled ?? false),
-                'operational' => false,
-                'note' => 'Configuration stored in System Settings → Integrations; live external dispatch adapter pending.',
-            ];
-        };
+        $fcm = $this->fcm();
+        $fcmEnabled = $fcm->isEnabled();
+        $fcmConfigured = $fcm->isConfigured();
 
         return [
             'in_app' => [
@@ -337,11 +408,48 @@ class NotificationManagementService
                 'operational' => true,
                 'note' => 'Operational via Laravel database notifications & Customer/Mistri APIs.',
             ],
-            'email' => $externalStatus('email', 'Email (SMTP)'),
-            'whatsapp' => $externalStatus('whatsapp', 'WhatsApp'),
-            'sms' => $externalStatus('sms', 'SMS'),
-            'push' => $externalStatus('firebase', 'Push (Firebase FCM)'),
+            'push' => [
+                'key' => 'push',
+                'label' => 'Push Notifications (Firebase FCM)',
+                'configured' => $fcmConfigured,
+                'enabled' => $fcmEnabled,
+                'operational' => $fcmEnabled && $fcmConfigured,
+                'note' => $fcmEnabled && $fcmConfigured ? 'Firebase FCM HTTP v1 ready.' : 'Configure and enable Firebase Cloud Messaging in the FCM tab.',
+            ],
+            'both' => [
+                'key' => 'both',
+                'label' => 'Both In-App & Push Notifications',
+                'configured' => $fcmConfigured,
+                'enabled' => $fcmEnabled,
+                'operational' => $fcmEnabled && $fcmConfigured,
+                'note' => $fcmEnabled && $fcmConfigured ? 'Delivers both In-App and Firebase Push notifications.' : 'Requires Firebase Cloud Messaging enabled for Push delivery.',
+            ],
         ];
+    }
+
+    /**
+     * @return LengthAwarePaginator
+     */
+    public function paginateBatchSummaries(int $perPage = 10): LengthAwarePaginator
+    {
+        return NotificationDeliveryLog::query()
+            ->whereNotNull('batch_key')
+            ->selectRaw("
+                batch_key,
+                MAX(title) as title,
+                MAX(target_audience) as target_audience,
+                MAX(target_app) as target_app,
+                MAX(channel) as channel,
+                MAX(notification_type) as notification_type,
+                MAX(image_path) as image_path,
+                COUNT(*) as total_recipients,
+                SUM(CASE WHEN status IN ('delivered', 'read', 'accepted_by_fcm', 'sent') THEN 1 ELSE 0 END) as success_count,
+                SUM(CASE WHEN status IN ('failed', 'device_token_invalid') THEN 1 ELSE 0 END) as failed_count,
+                MAX(created_at) as sent_at_ts
+            ")
+            ->groupBy('batch_key')
+            ->orderByDesc('sent_at_ts')
+            ->paginate($perPage, ['*'], 'batch_page');
     }
 
     /**
@@ -435,7 +543,10 @@ class NotificationManagementService
         return (int) $updated;
     }
 
-    protected function dispatchSingle(
+    /**
+     * @return list<NotificationDeliveryLog>
+     */
+    protected function dispatchForRecipient(
         User $recipient,
         string $recipientType,
         User $sender,
@@ -444,55 +555,149 @@ class NotificationManagementService
         string $title,
         string $message,
         ?int $templateId,
-        string $idempotencyKey
-    ): NotificationDeliveryLog {
+        ?string $imagePath,
+        ?string $actionUrl,
+        ?string $targetAudience,
+        string $targetApp,
+        string $batchKey,
+        string $baseIdempotencyKey
+    ): array {
         $now = now();
+        $logs = [];
+        $imageUrl = $this->resolvePublicImageUrl($imagePath);
 
-        if ($channel === 'in_app') {
+        if (in_array($channel, ['in_app', 'both'], true)) {
             $notificationId = $this->insertDatabaseNotification($recipient, [
                 'title' => $title,
                 'message' => $message,
+                'body' => $message,
                 'notification_type' => $type,
                 'channel' => 'in_app',
+                'image_path' => $imagePath,
+                'image_url' => $imageUrl,
+                'action_url' => $actionUrl,
+                'deep_link' => $actionUrl,
+                'target_app' => $targetApp,
                 'template_id' => $templateId,
                 'sender_id' => $sender->id,
             ]);
 
-            return NotificationDeliveryLog::query()->create([
+            $logs[] = NotificationDeliveryLog::query()->create([
                 'notification_id' => $notificationId,
                 'template_id' => $templateId,
                 'recipient_id' => $recipient->id,
                 'recipient_type' => $recipientType,
+                'target_audience' => $targetAudience,
+                'target_app' => $targetApp,
                 'sender_id' => $sender->id,
                 'channel' => 'in_app',
                 'notification_type' => $type,
                 'title' => $title,
                 'message' => $message,
+                'image_path' => $imagePath,
+                'action_url' => $actionUrl,
                 'status' => 'delivered',
                 'provider_key' => 'database',
                 'provider_response' => 'Stored in-app notification',
-                'idempotency_key' => $idempotencyKey,
+                'idempotency_key' => "{$baseIdempotencyKey}:in_app",
+                'batch_key' => $batchKey,
                 'sent_at' => $now,
                 'delivered_at' => $now,
             ]);
         }
 
-        return NotificationDeliveryLog::query()->create([
-            'notification_id' => null,
-            'template_id' => $templateId,
-            'recipient_id' => $recipient->id,
-            'recipient_type' => $recipientType,
-            'sender_id' => $sender->id,
-            'channel' => $channel,
-            'notification_type' => $type,
-            'title' => $title,
-            'message' => $message,
-            'status' => 'failed',
-            'provider_key' => $channel,
-            'provider_response' => 'External provider dispatch adapter is not operational for live sending yet.',
-            'idempotency_key' => $idempotencyKey,
-            'failed_at' => $now,
-        ]);
+        if (in_array($channel, ['push', 'both'], true)) {
+            $devices = UserDevice::query()
+                ->where('user_id', $recipient->id)
+                ->where('is_active', true)
+                ->whereNotNull('fcm_token')
+                ->get();
+
+            if ($devices->isEmpty()) {
+                $logs[] = NotificationDeliveryLog::query()->create([
+                    'notification_id' => null,
+                    'template_id' => $templateId,
+                    'recipient_id' => $recipient->id,
+                    'recipient_type' => $recipientType,
+                    'target_audience' => $targetAudience,
+                    'target_app' => $targetApp,
+                    'sender_id' => $sender->id,
+                    'channel' => 'push',
+                    'notification_type' => $type,
+                    'title' => $title,
+                    'message' => $message,
+                    'image_path' => $imagePath,
+                    'action_url' => $actionUrl,
+                    'status' => 'failed',
+                    'provider_key' => 'firebase_fcm',
+                    'error_message' => 'No active FCM device token registered for this user.',
+                    'idempotency_key' => "{$baseIdempotencyKey}:push:0",
+                    'batch_key' => $batchKey,
+                    'failed_at' => $now,
+                ]);
+            } else {
+                $fcm = $this->fcm();
+                foreach ($devices as $idx => $device) {
+                    $fcmData = array_filter([
+                        'type' => $type,
+                        'notification_type' => $type,
+                        'target_app' => $targetApp,
+                        'deep_link' => $actionUrl,
+                        'action_url' => $actionUrl,
+                        'image_url' => $imageUrl,
+                    ], static fn ($v) => $v !== null && $v !== '');
+
+                    $res = $fcm->sendToDevice($device, $title, $message, $fcmData, $imageUrl);
+                    $ok = $res['status'] === 'accepted_by_fcm';
+
+                    $logs[] = NotificationDeliveryLog::query()->create([
+                        'notification_id' => null,
+                        'template_id' => $templateId,
+                        'recipient_id' => $recipient->id,
+                        'user_device_id' => $device->id,
+                        'recipient_type' => $recipientType,
+                        'target_audience' => $targetAudience,
+                        'target_app' => $targetApp,
+                        'sender_id' => $sender->id,
+                        'channel' => 'push',
+                        'notification_type' => $type,
+                        'title' => $title,
+                        'message' => $message,
+                        'image_path' => $imagePath,
+                        'action_url' => $actionUrl,
+                        'status' => $res['status'],
+                        'provider_key' => 'firebase_fcm',
+                        'provider_response' => $res['response'] ? mb_substr($res['response'], 0, 500) : null,
+                        'error_message' => $res['error'],
+                        'idempotency_key' => "{$baseIdempotencyKey}:push:{$idx}",
+                        'batch_key' => $batchKey,
+                        'sent_at' => $ok ? $now : null,
+                        'delivered_at' => $ok ? $now : null,
+                        'failed_at' => $ok ? null : $now,
+                    ]);
+                }
+            }
+        }
+
+        return $logs;
+    }
+
+    protected function resolvePublicImageUrl(?string $imagePath): ?string
+    {
+        if ($imagePath === null || trim($imagePath) === '') {
+            return null;
+        }
+
+        $trimmed = trim($imagePath);
+
+        return str_starts_with($trimmed, 'http')
+            ? $trimmed
+            : asset('storage/'.ltrim($trimmed, '/'));
+    }
+
+    protected function fcm(): FirebaseFcmService
+    {
+        return app(FirebaseFcmService::class);
     }
 
     /**
@@ -529,9 +734,19 @@ class NotificationManagementService
             return;
         }
 
-        $providerKey = $channel === 'push' ? 'firebase' : $channel;
+        if (in_array($channel, ['push', 'both'], true)) {
+            $fcm = $this->fcm();
+            if (! $fcm->isEnabled() || ! $fcm->isConfigured()) {
+                throw ValidationException::withMessages([
+                    'channel' => 'Firebase Cloud Messaging is not enabled or configured in the Firebase Cloud Messaging tab.',
+                ]);
+            }
+
+            return;
+        }
+
         $setting = IntegrationSetting::query()
-            ->where('provider_key', $providerKey)
+            ->where('provider_key', $channel)
             ->first();
 
         if (! $setting || ! $setting->is_enabled) {

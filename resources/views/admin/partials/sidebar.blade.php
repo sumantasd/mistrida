@@ -295,7 +295,7 @@
 @endphp
 
 <aside id="admin-sidebar"
-       class="fixed inset-y-0 left-0 z-40 w-64 bg-[#061D36] text-slate-100 flex flex-col transform -translate-x-full lg:translate-x-0 transition-transform duration-200 ease-in-out border-r border-[#041528] shadow-[4px_0_24px_-12px_rgba(6,29,54,0.45)]">
+       class="fixed inset-y-0 left-0 z-50 lg:z-40 w-64 bg-[#061D36] text-slate-100 flex flex-col transform -translate-x-full lg:translate-x-0 transition-transform duration-200 ease-in-out border-r border-[#041528] shadow-[4px_0_24px_-12px_rgba(6,29,54,0.45)]">
     {{-- Brand Header --}}
     <div class="h-16 px-4 flex items-center justify-between border-b border-white/10 shrink-0">
         <a href="{{ route('admin.dashboard') }}" class="flex items-center gap-2.5">
@@ -344,7 +344,7 @@
                                 @if ($child['visible'])
                                     @if ($child['available'])
                                         <a href="{{ $child['url'] }}"
-                                           class="block rounded-md px-2.5 py-1.5 text-xs transition-colors {{ $child['active'] ? 'bg-white/15 text-[#FF7900] font-semibold' : 'text-slate-300 hover:bg-white/10 hover:text-white' }}">
+                                           class="block rounded-md px-2.5 py-2 lg:py-1.5 text-xs transition-colors {{ $child['active'] ? 'bg-white/15 text-[#FF7900] font-semibold' : 'text-slate-300 hover:bg-white/10 hover:text-white' }}">
                                             {{ $child['label'] }}
                                         </a>
                                     @else

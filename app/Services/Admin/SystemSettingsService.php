@@ -13,9 +13,10 @@ class SystemSettingsService
 {
     public const GENERAL_DEFAULTS = [
         'platform_name' => 'Mistri Da',
-        'support_email' => 'support@mistrida.in',
-        'support_phone' => '+91 90000 00000',
-        'business_address' => 'Kolkata, West Bengal, India',
+        'company_name' => 'Mistrida Technologies',
+        'support_email' => 'support@mistrida.com',
+        'support_phone' => '+91 7029737769',
+        'business_address' => '2 No. Rathdanga Muchipara Lane, Rathtala Busstand, Ranaghat, Nadia, West Bengal, India – PIN 741201',
         'default_currency' => 'INR',
         'timezone' => 'Asia/Kolkata',
         'date_format' => 'd M Y',
@@ -107,12 +108,13 @@ class SystemSettingsService
     public function getGeneralSettings(): array
     {
         $rows = $this->groupMap('general');
+        $business = app(\App\Services\BusinessContactService::class)->get();
 
         return [
             'platform_name' => (string) ($rows['platform_name'] ?? self::GENERAL_DEFAULTS['platform_name']),
-            'support_email' => (string) ($rows['support_email'] ?? self::GENERAL_DEFAULTS['support_email']),
-            'support_phone' => (string) ($rows['support_phone'] ?? self::GENERAL_DEFAULTS['support_phone']),
-            'business_address' => (string) ($rows['business_address'] ?? self::GENERAL_DEFAULTS['business_address']),
+            'support_email' => $business['email'],
+            'support_phone' => $business['phone_international'],
+            'business_address' => $business['full_address'],
             'default_currency' => (string) ($rows['default_currency'] ?? self::GENERAL_DEFAULTS['default_currency']),
             'timezone' => (string) ($rows['timezone'] ?? self::GENERAL_DEFAULTS['timezone']),
             'date_format' => (string) ($rows['date_format'] ?? self::GENERAL_DEFAULTS['date_format']),
@@ -355,7 +357,9 @@ class SystemSettingsService
         foreach (self::AUTH_PROVIDERS as $key => $meta) {
             $setting = $rows->get($key);
             $public = is_array($setting?->public_config) ? $setting->public_config : [];
-            $creds = is_array($setting?->encrypted_credentials) ? $setting->encrypted_credentials : [];
+            $credState = $setting ? $setting->readCredentialsSafely() : ['credentials' => [], 'unreadable' => false];
+            $creds = $credState['credentials'];
+            $unreadable = $credState['unreadable'];
 
             $masked = [];
             foreach ($meta['secret_fields'] as $field) {
@@ -381,8 +385,9 @@ class SystemSettingsService
                 'label' => $meta['label'],
                 'is_enabled' => $otpMasterOn && $providerToggleOn,
                 'provider_toggle_on' => $providerToggleOn,
-                'is_configured' => $missing === [],
-                'missing_fields' => $missing,
+                'is_configured' => ! $unreadable && $missing === [],
+                'credentials_unreadable' => $unreadable,
+                'missing_fields' => $unreadable ? ['reconfiguration_required'] : $missing,
                 'environment' => (string) ($public['environment'] ?? 'sandbox'),
                 'test_status' => (string) ($public['test_status'] ?? 'testing_required'),
                 'public_config' => $public,
@@ -424,7 +429,9 @@ class SystemSettingsService
             }
 
             $public = is_array($setting->public_config) ? $setting->public_config : [];
-            $creds = is_array($setting->encrypted_credentials) ? $setting->encrypted_credentials : [];
+            $credState = $setting->exists ? $setting->readCredentialsSafely() : ['credentials' => [], 'unreadable' => false];
+            $creds = $credState['credentials'];
+            $anySecretUpdated = false;
 
             foreach ($meta['public_fields'] as $field) {
                 if (array_key_exists($field, $data)) {
@@ -444,6 +451,7 @@ class SystemSettingsService
                         ]);
                     }
                     $creds[$field] = $trimmed;
+                    $anySecretUpdated = true;
                 }
             }
 
@@ -462,12 +470,21 @@ class SystemSettingsService
                 }
             }
 
-            $setting->fill([
+            $attributes = [
                 'public_config' => $public,
-                'encrypted_credentials' => $creds,
                 'updated_by' => $actor->id,
-            ]);
+            ];
+            if (! $credState['unreadable']) {
+                $attributes['encrypted_credentials'] = $creds;
+            }
+
+            $setting->fill($attributes);
             $setting->save();
+
+            if ($credState['unreadable'] && $anySecretUpdated) {
+                $setting->replaceUnreadableCredentials($creds);
+                $setting = $setting->fresh();
+            }
 
             $this->activityLogger->log(
                 action: 'auth_provider.updated',
@@ -496,7 +513,9 @@ class SystemSettingsService
         $items = [];
         foreach (self::INTEGRATIONS as $key => $meta) {
             $setting = $rows->get($key);
-            $creds = is_array($setting?->encrypted_credentials) ? $setting->encrypted_credentials : [];
+            $credState = $setting ? $setting->readCredentialsSafely() : ['credentials' => [], 'unreadable' => false];
+            $creds = $credState['credentials'];
+            $unreadable = $credState['unreadable'];
             $public = is_array($setting?->public_config) ? $setting->public_config : [];
 
             $masked = [];
@@ -518,8 +537,9 @@ class SystemSettingsService
                 'fields' => $meta['fields'],
                 'is_enabled' => (bool) ($setting?->is_enabled ?? false),
                 'environment' => (string) ($public['environment'] ?? 'sandbox'),
-                'is_configured' => $missingRequired === [],
-                'missing_fields' => $missingRequired,
+                'is_configured' => ! $unreadable && $missingRequired === [],
+                'credentials_unreadable' => $unreadable,
+                'missing_fields' => $unreadable ? ['reconfiguration_required'] : $missingRequired,
                 'masked_fields' => $masked,
                 'updated_at' => $setting?->updated_at?->toIso8601String(),
             ];
@@ -562,15 +582,23 @@ class SystemSettingsService
                 ]);
             }
 
-            $creds = is_array($setting->encrypted_credentials) ? $setting->encrypted_credentials : [];
+            $credState = $setting->exists ? $setting->readCredentialsSafely() : ['credentials' => [], 'unreadable' => false];
+            $creds = $credState['credentials'];
+            $anyFieldUpdated = false;
             foreach ($meta['fields'] as $field) {
                 if (isset($data[$field]) && trim((string) $data[$field]) !== '') {
                     $creds[$field] = trim((string) $data[$field]);
+                    $anyFieldUpdated = true;
                 }
             }
 
             $enable = ! empty($data['is_enabled']);
             if ($enable) {
+                if ($credState['unreadable'] && ! $anyFieldUpdated) {
+                    throw ValidationException::withMessages([
+                        'is_enabled' => "{$meta['label']} stored credentials could not be decrypted and must be reconfigured before enabling.",
+                    ]);
+                }
                 foreach ($meta['required_fields'] as $req) {
                     if (trim((string) ($creds[$req] ?? '')) === '') {
                         throw ValidationException::withMessages([
@@ -584,13 +612,22 @@ class SystemSettingsService
                 ? (string) $data['environment']
                 : 'sandbox';
 
-            $setting->fill([
+            $attributes = [
                 'is_enabled' => $enable,
                 'public_config' => ['environment' => $environment],
-                'encrypted_credentials' => $creds,
                 'updated_by' => $actor->id,
-            ]);
+            ];
+            if (! $credState['unreadable']) {
+                $attributes['encrypted_credentials'] = $creds;
+            }
+
+            $setting->fill($attributes);
             $setting->save();
+
+            if ($credState['unreadable'] && $anyFieldUpdated) {
+                $setting->replaceUnreadableCredentials($creds);
+                $setting = $setting->fresh();
+            }
 
             $this->activityLogger->log(
                 action: 'settings.integration_updated',

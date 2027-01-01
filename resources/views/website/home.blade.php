@@ -53,11 +53,42 @@
 <div class="lg:hidden bg-[#F8FAFC] px-3 sm:px-5 pt-3.5 pb-6 space-y-5">
     {{-- B. Customer Greeting --}}
     <section aria-label="Customer Greeting" class="flex items-center gap-3">
-        <img
-            src="{{ $mobileAvatarUrl }}"
-            alt="Customer Avatar"
-            class="w-11 h-11 rounded-full object-cover border-2 border-[#FF6B00]/30 bg-white shadow-xs shrink-0"
-        >
+        <div class="relative w-11 h-11 shrink-0" aria-hidden="true">
+            <div class="w-full h-full rounded-full p-[2px] bg-gradient-to-br from-[#FF8A1E] to-[#FF6B00] shadow-[0_3px_10px_rgba(10,37,64,0.16)]">
+                <div class="w-full h-full rounded-full p-[1.5px] bg-white">
+                    <div class="w-full h-full rounded-full overflow-hidden bg-[#071D33]">
+                        <svg class="w-full h-full" viewBox="0 0 48 48" fill="none" xmlns="http://www.w3.org/2000/svg">
+                            <defs>
+                                <radialGradient id="mistriNavyBg" cx="35%" cy="20%" r="78%">
+                                    <stop offset="0%" stop-color="#1A5A96"/>
+                                    <stop offset="55%" stop-color="#0A2540"/>
+                                    <stop offset="100%" stop-color="#051424"/>
+                                </radialGradient>
+                                <linearGradient id="mistriWhiteSil" x1="24" y1="10" x2="24" y2="44" gradientUnits="userSpaceOnUse">
+                                    <stop offset="0%" stop-color="#FFFFFF"/>
+                                    <stop offset="100%" stop-color="#E2E8F0"/>
+                                </linearGradient>
+                                <linearGradient id="mistriOrangeArc" x1="12" y1="33" x2="38" y2="47" gradientUnits="userSpaceOnUse">
+                                    <stop offset="0%" stop-color="#FF9A2E"/>
+                                    <stop offset="55%" stop-color="#FF6B00"/>
+                                    <stop offset="100%" stop-color="#D94E00"/>
+                                </linearGradient>
+                            </defs>
+                            <circle cx="24" cy="24" r="24" fill="url(#mistriNavyBg)"/>
+                            <circle cx="24" cy="18.5" r="7.5" fill="url(#mistriWhiteSil)"/>
+                            <path d="M8.5 44.5C10.5 34.8 16.6 29.8 24 29.8C31.4 29.8 37.5 34.8 39.5 44.5C35.2 46.8 29.8 48 24 48C18.2 48 12.8 46.8 8.5 44.5Z" fill="url(#mistriWhiteSil)"/>
+                            <path d="M10.5 44.8C15.5 36.2 27.5 33.2 38.5 39.2C36.8 44.6 30.8 48 24 48C18.7 48 14 46.8 10.5 44.8Z" fill="url(#mistriOrangeArc)"/>
+                        </svg>
+                    </div>
+                </div>
+            </div>
+            <span class="absolute -bottom-0.5 -right-0.5 w-4.5 h-4.5 flex items-center justify-center drop-shadow-xs">
+                <svg class="w-4.5 h-4.5" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
+                    <path d="M12 2.2L19.5 5.2V11.2C19.5 16.2 16.2 20.1 12 21.8C7.8 20.1 4.5 16.2 4.5 11.2V5.2L12 2.2Z" fill="#FF6B00" stroke="#FFFFFF" stroke-width="2"/>
+                    <path d="M9 12.1L11.1 14.2L15.3 9.9" stroke="#FFFFFF" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"/>
+                </svg>
+            </span>
+        </div>
         <div class="min-w-0">
             <h1 class="text-base sm:text-lg font-extrabold text-[#0A2540] leading-tight truncate">
                 @if($mobileFirstName)

@@ -38,7 +38,7 @@
             <h2 class="text-sm sm:text-base font-extrabold text-[#0A2540] mb-4">Profile Photo</h2>
             <div class="flex flex-col sm:flex-row sm:items-center gap-5">
                 <div class="w-24 h-24 rounded-full bg-[#0A2540] text-white flex items-center justify-center text-2xl font-extrabold overflow-hidden shrink-0 ring-4 ring-[#FFF1E6] mx-auto sm:mx-0">
-                    @if ($photo && method_exists($photo, 'temporaryUrl'))
+                    @if ($photo && method_exists($photo, 'isPreviewable') && $photo->isPreviewable())
                         <img src="{{ $photo->temporaryUrl() }}" alt="Preview" class="w-full h-full object-cover">
                     @elseif ($existingAvatarUrl)
                         <img src="{{ $existingAvatarUrl }}" alt="{{ $name }}" class="w-full h-full object-cover">

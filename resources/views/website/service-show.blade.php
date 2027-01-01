@@ -54,7 +54,7 @@
 <div class="bg-[#F8FAFC] border-t border-slate-100">
     <div class="max-w-[1280px] mx-auto px-4 sm:px-6 lg:px-8 py-8 sm:py-10 space-y-6">
         {{-- Breadcrumb: Home > Services > Main Category > Subcategory > Service Name --}}
-        <nav class="flex flex-wrap items-center gap-2 text-xs font-medium text-slate-500" aria-label="Breadcrumb">
+        <nav class="hidden lg:flex flex-wrap items-center gap-2 text-xs font-medium text-slate-500" aria-label="Breadcrumb">
             <a href="{{ route('website.home') }}" class="inline-flex items-center gap-1.5 hover:text-[#FF7900] transition">
                 <svg class="w-3.5 h-3.5 text-[#092D55]" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
                     <path stroke-linecap="round" stroke-linejoin="round" d="M3 10.5L12 3l9 7.5V20a1 1 0 01-1 1h-5.5v-6h-5v6H4a1 1 0 01-1-1v-9.5z"/>
