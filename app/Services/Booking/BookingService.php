@@ -790,21 +790,50 @@ class BookingService
             return;
         }
 
+        $actionUrl = route('customer.bookings.show', $booking);
+        $notificationId = (string) \Illuminate\Support\Str::uuid();
+        $now = now();
+
+        DB::table('notifications')->insert([
+            'id' => $notificationId,
+            'type' => 'App\\Notifications\\BookingStatusNotification',
+            'notifiable_type' => \App\Models\User::class,
+            'notifiable_id' => $booking->customer_id,
+            'data' => json_encode([
+                'title' => $title,
+                'message' => $message,
+                'body' => $message,
+                'type' => 'booking_status',
+                'booking_id' => (string) $booking->id,
+                'booking_number' => (string) $booking->booking_number,
+                'status' => $booking->status->value,
+                'deep_link' => $actionUrl,
+                'action_url' => $actionUrl,
+            ], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE),
+            'read_at' => null,
+            'created_at' => $now,
+            'updated_at' => $now,
+        ]);
+
         NotificationDeliveryLog::create([
+            'notification_id' => $notificationId,
             'recipient_id' => $booking->customer_id,
             'recipient_type' => 'customer',
             'sender_id' => $booking->mistri_id,
+            'booking_id' => $booking->id,
             'channel' => 'in_app',
             'notification_type' => 'booking_status',
+            'target_app' => 'customer',
             'title' => $title,
             'message' => $message,
+            'action_url' => $actionUrl,
             'status' => 'delivered',
             'idempotency_key' => $idempotencyKey,
-            'sent_at' => now(),
-            'delivered_at' => now(),
+            'sent_at' => $now,
+            'delivered_at' => $now,
         ]);
 
-        DB::afterCommit(function () use ($booking, $title, $message): void {
+        DB::afterCommit(function () use ($booking, $title, $message, $notificationId, $actionUrl): void {
             try {
                 $fcmService = app(\App\Services\Notifications\FirebaseFcmService::class);
                 $fcmSetting = $fcmService->getSetting();
@@ -820,6 +849,27 @@ class BookingService
                     ->get();
 
                 if ($devices->isEmpty()) {
+                    $missingTokenKey = "customer_booking.{$booking->id}.{$booking->status->value}.fcm.no_device";
+                    if (! NotificationDeliveryLog::query()->where('idempotency_key', $missingTokenKey)->exists()) {
+                        NotificationDeliveryLog::create([
+                            'notification_id' => $notificationId,
+                            'recipient_id' => $booking->customer_id,
+                            'recipient_type' => 'customer',
+                            'sender_id' => $booking->mistri_id,
+                            'booking_id' => $booking->id,
+                            'channel' => 'push',
+                            'notification_type' => 'booking_status',
+                            'target_app' => 'customer',
+                            'title' => $title,
+                            'message' => $message,
+                            'action_url' => $actionUrl,
+                            'status' => 'failed',
+                            'error_message' => 'No active FCM device token registered for this user.',
+                            'idempotency_key' => $missingTokenKey,
+                            'failed_at' => now(),
+                        ]);
+                    }
+
                     return;
                 }
 
@@ -831,21 +881,20 @@ class BookingService
                     }
 
                     $log = NotificationDeliveryLog::create([
+                        'notification_id' => $notificationId,
                         'recipient_id' => $booking->customer_id,
                         'recipient_type' => 'customer',
                         'sender_id' => $booking->mistri_id,
                         'user_device_id' => $device->id,
-                        'channel' => 'fcm',
+                        'booking_id' => $booking->id,
+                        'channel' => 'push',
                         'notification_type' => 'booking_status',
+                        'target_app' => 'customer',
                         'title' => $title,
                         'message' => $message,
+                        'action_url' => $actionUrl,
                         'status' => 'queued',
                         'idempotency_key' => $fcmKey,
-                        'meta' => [
-                            'booking_id' => (string) $booking->id,
-                            'booking_number' => (string) $booking->booking_number,
-                            'deep_link' => route('customer.bookings.show', $booking),
-                        ],
                     ]);
 
                     $logIds[] = $log->id;
@@ -861,7 +910,8 @@ class BookingService
                             'booking_id' => (string) $booking->id,
                             'booking_number' => (string) $booking->booking_number,
                             'status' => $booking->status->value,
-                            'deep_link' => route('customer.bookings.show', $booking),
+                            'deep_link' => $actionUrl,
+                            'action_url' => $actionUrl,
                         ],
                     );
                 }
