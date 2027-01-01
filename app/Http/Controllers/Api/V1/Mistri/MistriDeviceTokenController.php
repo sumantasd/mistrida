@@ -5,13 +5,15 @@ namespace App\Http\Controllers\Api\V1\Mistri;
 use App\Enums\DevicePlatform;
 use App\Http\Controllers\Controller;
 use App\Models\UserDevice;
+use App\Services\Notifications\UniversalDeviceService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Validation\Rule;
+use Illuminate\Validation\ValidationException;
 
 class MistriDeviceTokenController extends Controller
 {
-    public function store(Request $request): JsonResponse
+    public function store(Request $request, UniversalDeviceService $universalDeviceService): JsonResponse
     {
         $validated = $request->validate([
             'fcm_token' => ['required', 'string', 'min:16', 'max:4096'],
@@ -19,85 +21,30 @@ class MistriDeviceTokenController extends Controller
             'device_id' => ['nullable', 'string', 'max:150'],
             'device_name' => ['nullable', 'string', 'max:150'],
             'app_version' => ['nullable', 'string', 'max:40'],
+            'allow_account_switch' => ['nullable', 'boolean'],
         ]);
 
-        $partner = $request->user();
-        $token = trim((string) $validated['fcm_token']);
-        $tokenHash = hash('sha256', $token);
-
-        $foreignActive = UserDevice::query()
-            ->where('fcm_token_hash', $tokenHash)
-            ->where('user_id', '!=', $partner->id)
-            ->where('is_active', true)
-            ->exists();
-
-        if ($foreignActive) {
+        try {
+            $res = $universalDeviceService->linkToAuthenticatedUser(
+                $request->user(),
+                UniversalDeviceService::APP_PARTNER,
+                $validated
+            );
+        } catch (ValidationException $e) {
             return response()->json([
                 'success' => false,
-                'message' => 'This device token is already registered to another partner account.',
+                'message' => collect($e->errors())->flatten()->first() ?? 'This device token is already registered to another partner account.',
             ], 422);
         }
 
-        // Remove any inactive foreign rows holding the same token hash before upsert
-        UserDevice::query()
-            ->where('fcm_token_hash', $tokenHash)
-            ->where('user_id', '!=', $partner->id)
-            ->where('is_active', false)
-            ->delete();
-
-        $deviceId = isset($validated['device_id']) && trim((string) $validated['device_id']) !== ''
-            ? trim((string) $validated['device_id'])
-            : null;
-
-        $device = null;
-        if ($deviceId !== null) {
-            $device = UserDevice::query()
-                ->where('user_id', $partner->id)
-                ->where('device_id', $deviceId)
-                ->where('platform', $validated['platform'])
-                ->first();
-        }
-
-        if (! $device) {
-            $device = UserDevice::query()
-                ->where('user_id', $partner->id)
-                ->where('fcm_token_hash', $tokenHash)
-                ->first();
-        }
-
-        $now = now();
-        if ($device) {
-            $device->update([
-                'platform' => $validated['platform'],
-                'device_id' => $deviceId ?? $device->device_id,
-                'fcm_token' => $token,
-                'device_name' => $validated['device_name'] ?? $device->device_name,
-                'app_version' => $validated['app_version'] ?? $device->app_version,
-                'is_active' => true,
-                'revoked_at' => null,
-                'revocation_reason' => null,
-                'last_active_at' => $now,
-                'last_token_updated_at' => $now,
-            ]);
-        } else {
-            $device = UserDevice::query()->create([
-                'user_id' => $partner->id,
-                'platform' => $validated['platform'],
-                'device_id' => $deviceId,
-                'fcm_token' => $token,
-                'device_name' => $validated['device_name'] ?? null,
-                'app_version' => $validated['app_version'] ?? null,
-                'is_active' => true,
-                'last_active_at' => $now,
-                'last_token_updated_at' => $now,
-            ]);
-        }
+        $device = $res['device'];
 
         return response()->json([
             'success' => true,
             'message' => 'Device token registered.',
             'data' => [
                 'id' => $device->id,
+                'app_type' => $device->app_type,
                 'platform' => $device->platform?->value,
                 'device_id' => $device->device_id,
                 'device_name' => $device->device_name,
@@ -105,7 +52,7 @@ class MistriDeviceTokenController extends Controller
                 'is_active' => (bool) $device->is_active,
                 'last_token_updated_at' => $device->last_token_updated_at?->toIso8601String(),
             ],
-        ], 201);
+        ], $res['created'] ? 201 : 200);
     }
 
     public function refresh(Request $request): JsonResponse

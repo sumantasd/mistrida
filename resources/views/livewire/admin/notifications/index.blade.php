@@ -195,6 +195,30 @@
                 </div>
             </div>
 
+            <!-- Device Token Overview KPIs -->
+            <div class="grid grid-cols-2 sm:grid-cols-5 gap-3 text-xs">
+                <div class="bg-white rounded-2xl border border-slate-200 p-4">
+                    <p class="text-slate-500 font-medium">Registered Devices</p>
+                    <p class="mt-1 text-xl font-extrabold text-[#092D55]">{{ $deviceStats['total_devices'] ?? 0 }}</p>
+                </div>
+                <div class="bg-white rounded-2xl border border-slate-200 p-4">
+                    <p class="text-emerald-700 font-medium">Active Devices</p>
+                    <p class="mt-1 text-xl font-extrabold text-emerald-700">{{ $deviceStats['active_devices'] ?? 0 }}</p>
+                </div>
+                <div class="bg-white rounded-2xl border border-slate-200 p-4">
+                    <p class="text-amber-700 font-medium">Anonymous Devices</p>
+                    <p class="mt-1 text-xl font-extrabold text-amber-700">{{ $deviceStats['anonymous_devices'] ?? 0 }}</p>
+                </div>
+                <div class="bg-white rounded-2xl border border-slate-200 p-4">
+                    <p class="text-blue-700 font-medium">Authenticated Devices</p>
+                    <p class="mt-1 text-xl font-extrabold text-blue-700">{{ $deviceStats['authenticated_devices'] ?? 0 }}</p>
+                </div>
+                <div class="bg-white rounded-2xl border border-slate-200 p-4">
+                    <p class="text-rose-700 font-medium">Invalid / Expired</p>
+                    <p class="mt-1 text-xl font-extrabold text-rose-700">{{ $deviceStats['invalid_devices'] ?? 0 }}</p>
+                </div>
+            </div>
+
             <!-- Last Success / Failure KPIs -->
             <div class="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
                 <div class="bg-white rounded-2xl border border-slate-200 p-4 space-y-1">
@@ -414,7 +438,36 @@
                         @endforeach
                     </select>
                 </div>
+            @elseif ($recipientGroup === 'specific_device')
+                <div>
+                    <label class="block text-xs font-medium text-slate-600 mb-1">Select Specific Active Device</label>
+                    <select wire:model="selectedDeviceId" class="w-full rounded-lg border-slate-300 text-xs sm:text-sm">
+                        <option value="">Choose device...</option>
+                        @foreach ($allDevicesList as $dev)
+                            <option value="{{ $dev->id }}">
+                                #{{ $dev->id }} — {{ strtoupper($dev->app_type ?? 'customer') }} ({{ $dev->user?->name ?? 'Anonymous Device' }}) — {{ $dev->device_name ?? $dev->device_id ?? 'Android' }}
+                            </option>
+                        @endforeach
+                    </select>
+                </div>
             @endif
+
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-4 rounded-xl border border-slate-200 bg-[#F8FAFC] p-4">
+                <div>
+                    <label class="block text-xs font-bold text-[#092D55] mb-1">Delivery Timing</label>
+                    <select wire:model.live="scheduleMode" class="w-full rounded-lg border-slate-300 bg-white text-xs sm:text-sm">
+                        <option value="now">Send Now</option>
+                        <option value="later">Schedule for Later</option>
+                    </select>
+                </div>
+                @if ($scheduleMode === 'later')
+                    <div>
+                        <label class="block text-xs font-bold text-[#092D55] mb-1">Schedule Date &amp; Time (IST) *</label>
+                        <input type="datetime-local" wire:model="scheduledFor" class="w-full rounded-lg border-slate-300 bg-white text-xs sm:text-sm" />
+                        @error('scheduledFor') <span class="text-xs text-rose-600">{{ $message }}</span> @enderror
+                    </div>
+                @endif
+            </div>
 
             <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div>
@@ -490,11 +543,47 @@
                     @endif
                     <div class="flex gap-2 pt-2">
                         <button type="button" wire:click="sendNotification" class="rounded-lg bg-[#FF7900] hover:bg-[#e56d00] text-white px-5 py-2 text-xs font-bold cursor-pointer">
-                            Confirm &amp; Send Now
+                            {{ $scheduleMode === 'later' ? 'Confirm & Schedule' : 'Confirm & Send Now' }}
                         </button>
                         <button type="button" wire:click="$set('showPreview', false)" class="rounded-lg border border-slate-300 bg-white px-4 py-2 text-xs font-semibold cursor-pointer">
                             Cancel
                         </button>
+                    </div>
+                </div>
+            @endif
+
+            @if ($scheduledNotifications->isNotEmpty())
+                <div class="pt-4 border-t border-slate-200 space-y-3">
+                    <h3 class="text-sm font-bold text-[#092D55]">Scheduled Notifications Queue</h3>
+                    <div class="overflow-x-auto rounded-xl border border-slate-200">
+                        <table class="min-w-full divide-y divide-slate-200 text-xs">
+                            <thead class="bg-slate-50 text-slate-600 font-semibold">
+                                <tr>
+                                    <th class="px-3 py-2 text-left">Title</th>
+                                    <th class="px-3 py-2 text-left">Audience</th>
+                                    <th class="px-3 py-2 text-left">Scheduled For (IST)</th>
+                                    <th class="px-3 py-2 text-left">Status</th>
+                                    <th class="px-3 py-2 text-right">Action</th>
+                                </tr>
+                            </thead>
+                            <tbody class="divide-y divide-slate-100">
+                                @foreach ($scheduledNotifications as $sn)
+                                    <tr>
+                                        <td class="px-3 py-2 font-semibold text-[#092D55]">{{ $sn->title }}</td>
+                                        <td class="px-3 py-2">{{ \App\Services\Admin\NotificationManagementService::TARGET_AUDIENCES[$sn->target_audience] ?? $sn->target_audience }}</td>
+                                        <td class="px-3 py-2 whitespace-nowrap">{{ $sn->scheduled_for?->timezone('Asia/Kolkata')->format('d M Y, h:i A') }}</td>
+                                        <td class="px-3 py-2 uppercase font-bold">{{ $sn->status }}</td>
+                                        <td class="px-3 py-2 text-right">
+                                            @if ($sn->status === 'pending')
+                                                <button type="button" wire:click="cancelScheduled({{ $sn->id }})" class="text-rose-600 font-semibold hover:underline cursor-pointer">Cancel</button>
+                                            @else
+                                                <span class="text-slate-400">{{ $sn->sent_count }} sent / {{ $sn->failed_count }} failed</span>
+                                            @endif
+                                        </td>
+                                    </tr>
+                                @endforeach
+                            </tbody>
+                        </table>
                     </div>
                 </div>
             @endif
@@ -528,6 +617,30 @@
                     <button type="button" wire:click="toggleFcm" class="rounded-xl px-4 py-2 text-xs font-bold text-white cursor-pointer {{ $fcmStatus['is_enabled'] ? 'bg-rose-600 hover:bg-rose-700' : 'bg-emerald-600 hover:bg-emerald-700' }}">
                         {{ $fcmStatus['is_enabled'] ? 'Disable FCM' : 'Enable FCM' }}
                     </button>
+                </div>
+            </div>
+
+            <!-- Device Token Overview KPIs -->
+            <div class="grid grid-cols-2 sm:grid-cols-5 gap-3 text-xs">
+                <div class="bg-white rounded-2xl border border-slate-200 p-4">
+                    <p class="text-slate-500 font-medium">Registered Devices</p>
+                    <p class="mt-1 text-xl font-extrabold text-[#092D55]">{{ $deviceStats['total_devices'] ?? 0 }}</p>
+                </div>
+                <div class="bg-white rounded-2xl border border-slate-200 p-4">
+                    <p class="text-emerald-700 font-medium">Active Devices</p>
+                    <p class="mt-1 text-xl font-extrabold text-emerald-700">{{ $deviceStats['active_devices'] ?? 0 }}</p>
+                </div>
+                <div class="bg-white rounded-2xl border border-slate-200 p-4">
+                    <p class="text-amber-700 font-medium">Anonymous Devices</p>
+                    <p class="mt-1 text-xl font-extrabold text-amber-700">{{ $deviceStats['anonymous_devices'] ?? 0 }}</p>
+                </div>
+                <div class="bg-white rounded-2xl border border-slate-200 p-4">
+                    <p class="text-blue-700 font-medium">Authenticated Devices</p>
+                    <p class="mt-1 text-xl font-extrabold text-blue-700">{{ $deviceStats['authenticated_devices'] ?? 0 }}</p>
+                </div>
+                <div class="bg-white rounded-2xl border border-slate-200 p-4">
+                    <p class="text-rose-700 font-medium">Invalid / Expired</p>
+                    <p class="mt-1 text-xl font-extrabold text-rose-700">{{ $deviceStats['invalid_devices'] ?? 0 }}</p>
                 </div>
             </div>
 
@@ -827,6 +940,30 @@
                     <button type="button" wire:click="toggleFcm" class="rounded-xl px-4 py-2 text-xs font-bold text-white cursor-pointer {{ $fcmStatus['is_enabled'] ? 'bg-rose-600 hover:bg-rose-700' : 'bg-emerald-600 hover:bg-emerald-700' }}">
                         {{ $fcmStatus['is_enabled'] ? 'Disable FCM' : 'Enable FCM' }}
                     </button>
+                </div>
+            </div>
+
+            <!-- Device Token Overview KPIs -->
+            <div class="grid grid-cols-2 sm:grid-cols-5 gap-3 text-xs">
+                <div class="bg-white rounded-2xl border border-slate-200 p-4">
+                    <p class="text-slate-500 font-medium">Registered Devices</p>
+                    <p class="mt-1 text-xl font-extrabold text-[#092D55]">{{ $deviceStats['total_devices'] ?? 0 }}</p>
+                </div>
+                <div class="bg-white rounded-2xl border border-slate-200 p-4">
+                    <p class="text-emerald-700 font-medium">Active Devices</p>
+                    <p class="mt-1 text-xl font-extrabold text-emerald-700">{{ $deviceStats['active_devices'] ?? 0 }}</p>
+                </div>
+                <div class="bg-white rounded-2xl border border-slate-200 p-4">
+                    <p class="text-amber-700 font-medium">Anonymous Devices</p>
+                    <p class="mt-1 text-xl font-extrabold text-amber-700">{{ $deviceStats['anonymous_devices'] ?? 0 }}</p>
+                </div>
+                <div class="bg-white rounded-2xl border border-slate-200 p-4">
+                    <p class="text-blue-700 font-medium">Authenticated Devices</p>
+                    <p class="mt-1 text-xl font-extrabold text-blue-700">{{ $deviceStats['authenticated_devices'] ?? 0 }}</p>
+                </div>
+                <div class="bg-white rounded-2xl border border-slate-200 p-4">
+                    <p class="text-rose-700 font-medium">Invalid / Expired</p>
+                    <p class="mt-1 text-xl font-extrabold text-rose-700">{{ $deviceStats['invalid_devices'] ?? 0 }}</p>
                 </div>
             </div>
 

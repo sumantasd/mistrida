@@ -4,6 +4,7 @@ namespace App\Livewire\Admin\Notifications;
 
 use App\Models\NotificationDeliveryLog;
 use App\Models\NotificationTemplate;
+use App\Models\ScheduledNotification;
 use App\Models\User;
 use App\Models\UserDevice;
 use App\Services\Admin\NotificationManagementService;
@@ -39,6 +40,9 @@ class Index extends Component
     /** @var list<int|string> */
     public array $selectedRecipientIds = [];
     public string $individualRecipientId = '';
+    public string $selectedDeviceId = '';
+    public string $scheduleMode = 'now';
+    public string $scheduledFor = '';
     public string $sendTargetApp = 'customer';
     public string $sendTitle = '';
     public string $sendMessage = '';
@@ -113,9 +117,10 @@ class Index extends Component
         if ($property === 'recipientGroup') {
             $this->selectedRecipientIds = [];
             $this->individualRecipientId = '';
+            $this->selectedDeviceId = '';
             $this->sendTargetApp = match ($this->recipientGroup) {
-                'all_customers', 'selected_customers', 'individual_customer' => 'customer',
-                'all_mistris', 'selected_mistris', 'individual_mistri' => 'partner',
+                'all_customers', 'selected_customers', 'individual_customer', 'anonymous_customers' => 'customer',
+                'all_mistris', 'selected_mistris', 'individual_mistri', 'anonymous_partners' => 'partner',
                 default => 'both',
             };
         }
@@ -173,6 +178,8 @@ class Index extends Component
             'sendTargetApp' => ['required', 'in:customer,partner,both'],
             'sendActionUrl' => ['nullable', 'string', 'max:500'],
             'sendImage' => ['nullable', 'image', 'mimes:jpg,jpeg,png,webp', 'max:5120'],
+            'scheduleMode' => ['required', 'in:now,later'],
+            'scheduledFor' => ['required_if:scheduleMode,later', 'nullable', 'date'],
         ]);
         $this->showPreview = true;
     }
@@ -190,30 +197,75 @@ class Index extends Component
             'sendTargetApp' => ['required', 'in:customer,partner,both'],
             'sendActionUrl' => ['nullable', 'string', 'max:500'],
             'sendImage' => ['nullable', 'image', 'mimes:jpg,jpeg,png,webp', 'max:5120'],
+            'scheduleMode' => ['required', 'in:now,later'],
+            'scheduledFor' => ['required_if:scheduleMode,later', 'nullable', 'date'],
         ]);
 
         try {
-            $ids = $this->resolveTargetRecipientIds();
             $imagePath = $this->sendImage
                 ? $this->sendImage->store('notifications/banners', 'public')
                 : $this->sendExistingImagePath;
 
-            $logs = $service->sendToRecipients($ids, [
-                'title' => $this->sendTitle,
-                'message' => $this->sendMessage,
-                'channel' => $this->sendChannel,
-                'notification_type' => $this->sendType,
-                'template_id' => $this->sendTemplateId ?: null,
-                'image_path' => $imagePath,
-                'action_url' => $this->sendActionUrl ?: null,
-                'target_audience' => $this->recipientGroup,
-                'target_app' => $this->sendTargetApp,
-                'idempotency_key' => $this->idempotencyKey,
-            ], auth()->user());
+            $isDeviceAudience = in_array($this->recipientGroup, ['anonymous_customers', 'anonymous_partners', 'all_active_devices', 'specific_device'], true);
+
+            if ($this->scheduleMode === 'later') {
+                $scheduled = $service->scheduleNotification([
+                    'title' => $this->sendTitle,
+                    'message' => $this->sendMessage,
+                    'channel' => $this->sendChannel,
+                    'notification_type' => $this->sendType,
+                    'template_id' => $this->sendTemplateId ?: null,
+                    'image_path' => $imagePath,
+                    'action_url' => $this->sendActionUrl ?: null,
+                    'target_audience' => $this->recipientGroup,
+                    'target_app' => $this->sendTargetApp,
+                    'recipient_ids' => $isDeviceAudience ? null : $this->resolveTargetRecipientIds(),
+                    'target_device_id' => $this->recipientGroup === 'specific_device' ? ($this->selectedDeviceId ?: null) : null,
+                    'scheduled_for' => $this->scheduledFor,
+                    'idempotency_key' => $this->idempotencyKey,
+                ], auth()->user());
+
+                $this->flashMessage = "Notification scheduled for {$scheduled->scheduled_for->timezone('Asia/Kolkata')->format('d M Y, h:i A')}.";
+            } elseif ($isDeviceAudience) {
+                $deviceIds = $this->resolveTargetDeviceIds();
+                $logs = $service->sendToDevices($deviceIds, [
+                    'title' => $this->sendTitle,
+                    'message' => $this->sendMessage,
+                    'channel' => $this->sendChannel,
+                    'notification_type' => $this->sendType,
+                    'template_id' => $this->sendTemplateId ?: null,
+                    'image_path' => $imagePath,
+                    'action_url' => $this->sendActionUrl ?: null,
+                    'target_audience' => $this->recipientGroup,
+                    'target_app' => $this->sendTargetApp,
+                    'idempotency_key' => $this->idempotencyKey,
+                ], auth()->user());
+
+                $this->flashMessage = 'Dispatched notification across '.count($logs).' device delivery record(s).';
+            } else {
+                $ids = $this->resolveTargetRecipientIds();
+                $logs = $service->sendToRecipients($ids, [
+                    'title' => $this->sendTitle,
+                    'message' => $this->sendMessage,
+                    'channel' => $this->sendChannel,
+                    'notification_type' => $this->sendType,
+                    'template_id' => $this->sendTemplateId ?: null,
+                    'image_path' => $imagePath,
+                    'action_url' => $this->sendActionUrl ?: null,
+                    'target_audience' => $this->recipientGroup,
+                    'target_app' => $this->sendTargetApp,
+                    'idempotency_key' => $this->idempotencyKey,
+                ], auth()->user());
+
+                $this->flashMessage = 'Dispatched notification across '.count($logs).' delivery record(s).';
+            }
 
             $this->showPreview = false;
             $this->selectedRecipientIds = [];
             $this->individualRecipientId = '';
+            $this->selectedDeviceId = '';
+            $this->scheduleMode = 'now';
+            $this->scheduledFor = '';
             $this->sendTitle = '';
             $this->sendMessage = '';
             $this->sendActionUrl = '';
@@ -221,7 +273,19 @@ class Index extends Component
             $this->sendExistingImagePath = null;
             $this->sendTemplateId = '';
             $this->idempotencyKey = Str::uuid()->toString();
-            $this->flashMessage = 'Dispatched notification across '.count($logs).' delivery record(s).';
+        } catch (ValidationException $e) {
+            $this->errorMessage = collect($e->errors())->flatten()->first() ?? $e->getMessage();
+        }
+    }
+
+    public function cancelScheduled(int $id, NotificationManagementService $service): void
+    {
+        $this->resetMessages();
+        abort_unless(auth()->user()?->can('notifications.send'), 403);
+
+        try {
+            $service->cancelScheduledNotification($id, auth()->user());
+            $this->flashMessage = 'Scheduled notification cancelled.';
         } catch (ValidationException $e) {
             $this->errorMessage = collect($e->errors())->flatten()->first() ?? $e->getMessage();
         }
@@ -455,6 +519,20 @@ class Index extends Component
     /**
      * @return list<int>
      */
+    protected function resolveTargetDeviceIds(): array
+    {
+        return match ($this->recipientGroup) {
+            'anonymous_customers' => UserDevice::query()->whereNull('user_id')->where('app_type', 'customer')->where('is_active', true)->pluck('id')->all(),
+            'anonymous_partners' => UserDevice::query()->whereNull('user_id')->where('app_type', 'partner')->where('is_active', true)->pluck('id')->all(),
+            'all_active_devices' => UserDevice::query()->where('is_active', true)->pluck('id')->all(),
+            'specific_device' => $this->selectedDeviceId !== '' ? [(int) $this->selectedDeviceId] : [],
+            default => [],
+        };
+    }
+
+    /**
+     * @return list<int>
+     */
     protected function resolveTargetRecipientIds(): array
     {
         return match ($this->recipientGroup) {
@@ -495,6 +573,16 @@ class Index extends Component
                 'to_date' => $this->toDate,
             ]),
             'batchSummaries' => in_array($this->activeTab, ['all', 'logs'], true) ? $service->paginateBatchSummaries(8) : collect(),
+            'scheduledNotifications' => in_array($this->activeTab, ['all', 'logs', 'send'], true)
+                ? ScheduledNotification::query()->latest('id')->limit(20)->get()
+                : collect(),
+            'deviceStats' => $service->getDeviceStats(),
+            'allDevicesList' => $this->activeTab === 'send'
+                ? UserDevice::query()->with('user:id,name,phone')->where('is_active', true)->latest('id')->limit(100)->get()
+                : collect(),
+            'anonymousDevices' => $this->activeTab === 'fcm'
+                ? UserDevice::query()->whereNull('user_id')->latest('id')->limit(50)->get()
+                : collect(),
             'templates' => NotificationTemplate::query()->latest('id')->get(),
             'channels' => $service->getChannelAvailability(),
             'fcmStatus' => $fcmService->getPublicStatus(),

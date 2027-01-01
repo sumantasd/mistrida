@@ -10,4 +10,5 @@ Artisan::command('inspire', function () {
 
 Schedule::command('bookings:expire-pending')->everyMinute()->withoutOverlapping();
 Schedule::command('subscriptions:process-lifecycle')->everyFiveMinutes()->withoutOverlapping();
+Schedule::command('notifications:process-scheduled')->everyMinute()->withoutOverlapping();
 Schedule::command('backups:run-scheduled')->hourly()->withoutOverlapping();

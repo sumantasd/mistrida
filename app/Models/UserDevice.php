@@ -10,6 +10,7 @@ class UserDevice extends Model
 {
     protected $fillable = [
         'user_id',
+        'app_type',
         'platform',
         'device_id',
         'fcm_token',
@@ -18,6 +19,9 @@ class UserDevice extends Model
         'app_version',
         'is_active',
         'last_active_at',
+        'first_opened_at',
+        'welcome_scheduled_at',
+        'welcome_sent_at',
         'last_token_updated_at',
         'last_notified_at',
         'revoked_at',
@@ -35,6 +39,9 @@ class UserDevice extends Model
             'platform' => DevicePlatform::class,
             'is_active' => 'boolean',
             'last_active_at' => 'datetime',
+            'first_opened_at' => 'datetime',
+            'welcome_scheduled_at' => 'datetime',
+            'welcome_sent_at' => 'datetime',
             'last_token_updated_at' => 'datetime',
             'last_notified_at' => 'datetime',
             'revoked_at' => 'datetime',
@@ -53,5 +60,10 @@ class UserDevice extends Model
     public function user(): BelongsTo
     {
         return $this->belongsTo(User::class);
+    }
+
+    public function isAnonymous(): bool
+    {
+        return $this->user_id === null;
     }
 }
