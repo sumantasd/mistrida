@@ -90,14 +90,7 @@ class OnlinePaymentService
                 if ($existing->gateway_order_id) {
                     return [
                         'payment' => $existing->load(['booking', 'transactions']),
-                        'checkout' => [
-                            'provider' => $resolved['provider_key'],
-                            'order_id' => $existing->gateway_order_id,
-                            'session_id' => $existing->gateway_session_id,
-                            'checkout_url' => $existing->checkout_url,
-                            'amount' => (float) $existing->amount,
-                            'currency' => $existing->currency,
-                        ],
+                        'checkout' => $this->buildResumedCheckoutPayload($existing, $resolved),
                     ];
                 }
             } else {
@@ -1116,5 +1109,47 @@ class OnlinePaymentService
             'sent_at' => now(),
             'delivered_at' => now(),
         ]);
+    }
+
+    /**
+     * Build a consistent client checkout payload when resuming an existing initiated payment.
+     *
+     * @param  array{provider_key: string, environment: string, credentials: array<string, mixed>}  $resolved
+     * @return array<string, mixed>
+     */
+    protected function buildResumedCheckoutPayload(Payment $payment, array $resolved): array
+    {
+        if ($resolved['provider_key'] === 'razorpay') {
+            $keyId = trim((string) ($resolved['credentials']['key_id'] ?? ''));
+
+            if ($keyId === '' || ($resolved['environment'] === 'production' && str_starts_with($keyId, 'rzp_test_'))) {
+                throw ValidationException::withMessages([
+                    'payment_method' => 'Razorpay public key configuration is missing or invalid.',
+                ]);
+            }
+
+            $payload = [
+                'provider' => 'razorpay',
+                'key_id' => $keyId,
+                'order_id' => (string) $payment->gateway_order_id,
+                'amount_paise' => (int) round((float) $payment->amount * 100),
+                'currency' => (string) $payment->currency,
+            ];
+
+            if (filled($payment->payment_number)) {
+                $payload['receipt'] = (string) $payment->payment_number;
+            }
+
+            return $payload;
+        }
+
+        return [
+            'provider' => $resolved['provider_key'],
+            'order_id' => $payment->gateway_order_id,
+            'session_id' => $payment->gateway_session_id,
+            'checkout_url' => $payment->checkout_url,
+            'amount' => (float) $payment->amount,
+            'currency' => $payment->currency,
+        ];
     }
 }
